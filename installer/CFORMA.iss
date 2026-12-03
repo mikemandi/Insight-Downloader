@@ -1,5 +1,5 @@
 #ifndef MyAppVersion
-  #define MyAppVersion "0.8.0"
+  #define MyAppVersion "0.8.1"
 #endif
 
 #define MyAppName "CFORMA"
@@ -50,6 +50,10 @@ Source: "..\app\assets\cforma.ico"; DestDir: "{app}"; DestName: "cforma.ico"; Fl
 
 ; A shared installer GUID retains the uninstall entry and install location on upgrade.
 [InstallDelete]
+Type: files; Name: "{app}\_internal\yt_dlp_plugins\extractor\getpot_wpc.py"
+Type: filesandordirs; Name: "{app}\_internal\nodriver"
+Type: filesandordirs; Name: "{app}\_internal\nodriver-0.50.3.dist-info"
+Type: filesandordirs; Name: "{app}\_internal\yt_dlp_getpot_wpc-1.1.2.dist-info"
 Type: files; Name: "{app}\Insight Downloader.exe"
 Type: files; Name: "{app}\InsightUpdater.exe"
 Type: files; Name: "{app}\Insight.ico"

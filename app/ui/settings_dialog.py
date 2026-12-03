@@ -12,14 +12,14 @@ from PySide6.QtWidgets import (
     QLabel,
     QPushButton,
     QScrollArea,
-    QSizePolicy,
+    QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
 
 from app import __version__
-from app.core.runtime import find_chrome, find_ffmpeg_dir, find_qjs, resource_path
-from app.ui.widgets import ChevronComboBox, ElideLabel, ToggleSwitch
+from app.core.runtime import find_ffmpeg_dir, find_qjs, resource_path
+from app.ui.widgets import ChevronComboBox, ElideLabel, Spinner, ToggleSwitch
 
 
 class SettingsDialog(QDialog):
@@ -27,10 +27,10 @@ class SettingsDialog(QDialog):
     outputDirectoryChanged = Signal(str)
     autoUpdatesChanged = Signal(bool)
     checkUpdatesRequested = Signal()
+    viewUpdateRequested = Signal()
 
     BASE_WIDTH = 560
     BASE_HEIGHT = 620
-    EXPANDED_HEIGHT = 728
 
     def __init__(
         self,
@@ -56,7 +56,9 @@ class SettingsDialog(QDialog):
         content = QWidget()
         content.setObjectName("Canvas")
         scroll.setWidget(content)
-        shell.addWidget(scroll, 1)
+        self.pages = QStackedWidget()
+        self.pages.addWidget(scroll)
+        shell.addWidget(self.pages, 1)
         root = QVBoxLayout(content)
         root.setContentsMargins(24, 18, 24, 0)
         root.setSpacing(0)
@@ -131,12 +133,23 @@ class SettingsDialog(QDialog):
 
         root.addSpacing(6)
         check_row = QHBoxLayout()
-        check_row.addStretch()
-        check_button = QPushButton("Проверить обновления")
-        check_button.setObjectName("LinkButton")
-        check_button.setCursor(Qt.PointingHandCursor)
-        check_button.clicked.connect(self.checkUpdatesRequested.emit)
-        check_row.addWidget(check_button)
+        self.update_spinner = Spinner()
+        check_row.addWidget(self.update_spinner)
+        self.update_result = QLabel()
+        self.update_result.setObjectName("Muted")
+        self.update_result.setWordWrap(True)
+        self.update_result.setTextFormat(Qt.PlainText)
+        check_row.addWidget(self.update_result, 1)
+        self.check_button = QPushButton("Проверить обновления")
+        self.check_button.setObjectName("LinkButton")
+        self.check_button.setCursor(Qt.PointingHandCursor)
+        self.check_button.clicked.connect(self.checkUpdatesRequested.emit)
+        check_row.addWidget(self.check_button)
+        self.view_update = QPushButton("Об обновлении")
+        self.view_update.setObjectName("LinkButton")
+        self.view_update.clicked.connect(self.viewUpdateRequested.emit)
+        self.view_update.hide()
+        check_row.addWidget(self.view_update)
         root.addLayout(check_row)
 
         root.addSpacing(16)
@@ -173,24 +186,32 @@ class SettingsDialog(QDialog):
         root.addSpacing(16)
         self.diagnostics_toggle = QPushButton("Диагностика")
         self.diagnostics_toggle.setObjectName("DisclosureButton")
-        self.diagnostics_toggle.setCheckable(True)
-        self.diagnostics_toggle.setChecked(False)
-        self.diagnostics_toggle.clicked.connect(self._toggle_diagnostics)
+        self.diagnostics_toggle.clicked.connect(self._open_diagnostics)
         root.addWidget(self.diagnostics_toggle, 0, Qt.AlignLeft)
-
-        self.diagnostics = QFrame()
-        self.diagnostics.setObjectName("DiagnosticsPanel")
-        self.diagnostics.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        diag_layout = QVBoxLayout(self.diagnostics)
-        diag_layout.setContentsMargins(14, 10, 14, 10)
-        diag_layout.setSpacing(0)
-        diag_layout.addWidget(self._component_row("Медиадвижок", find_ffmpeg_dir() is not None))
-        diag_layout.addWidget(self._component_row("QuickJS", find_qjs() is not None))
-        diag_layout.addWidget(self._component_row("Chromium", find_chrome() is not None))
-        self.diagnostics.setVisible(False)
-        root.addWidget(self.diagnostics)
-
         root.addStretch()
+
+        diagnostics_page = QWidget()
+        diagnostics_page.setObjectName("Canvas")
+        diagnostic_layout = QVBoxLayout(diagnostics_page)
+        diagnostic_layout.setContentsMargins(24, 18, 24, 0)
+        diagnostic_layout.setSpacing(16)
+        self.back_button = QPushButton("←  Настройки")
+        self.back_button.setAccessibleName("Назад в настройки")
+        self.back_button.setObjectName("TextButton")
+        self.back_button.clicked.connect(self._close_diagnostics)
+        diagnostic_layout.addWidget(self.back_button, 0, Qt.AlignLeft)
+        diagnostic_title = QLabel("Диагностика")
+        diagnostic_title.setObjectName("PageTitle")
+        diagnostic_layout.addWidget(diagnostic_title)
+        panel = QFrame()
+        panel.setObjectName("DiagnosticsPanel")
+        panel_layout = QVBoxLayout(panel)
+        panel_layout.setContentsMargins(16, 10, 16, 10)
+        panel_layout.addWidget(self._component_row("FFmpeg и ffprobe", find_ffmpeg_dir() is not None))
+        panel_layout.addWidget(self._component_row("QuickJS", find_qjs() is not None))
+        diagnostic_layout.addWidget(panel)
+        diagnostic_layout.addStretch()
+        self.pages.addWidget(diagnostics_page)
 
         buttons = QHBoxLayout()
         buttons.setContentsMargins(24, 10, 24, 18)
@@ -246,11 +267,26 @@ class SettingsDialog(QDialog):
         self.folder_value.setText(str(self.output_dir))
         self.outputDirectoryChanged.emit(str(self.output_dir))
 
-    def _toggle_diagnostics(self, checked: bool) -> None:
-        self.diagnostics.setVisible(checked)
-        self.diagnostics_toggle.setText("Диагностика  ⌃" if checked else "Диагностика  ⌄")
-        preferred = self.EXPANDED_HEIGHT if checked else self.BASE_HEIGHT
-        self.resize(self.width(), min(preferred, self.screen().availableGeometry().height() - 48))
+    def _open_diagnostics(self) -> None:
+        self.pages.setCurrentIndex(1)
+        self.back_button.setFocus()
+
+    def _close_diagnostics(self) -> None:
+        self.pages.setCurrentIndex(0)
+        self.diagnostics_toggle.setFocus()
+
+    def set_update_status(self, state: str, message: str, detail: str = "") -> None:
+        if state == "checking":
+            self.update_spinner.start()
+        else:
+            self.update_spinner.stop()
+        self.update_result.setText(message)
+        self.update_result.setToolTip(detail)
+        self.update_result.setAccessibleDescription(detail)
+        self.check_button.setVisible(state != "available")
+        self.check_button.setEnabled(state != "checking")
+        self.check_button.setText("Повторить" if state == "failed" else "Проверить обновления")
+        self.view_update.setVisible(state == "available")
 
     @staticmethod
     def _select(combo: ChevronComboBox, value: str) -> None:

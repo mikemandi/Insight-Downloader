@@ -117,11 +117,20 @@ class MediaRuntimeInstallWorker(QThread):
     status = Signal(str)
     succeeded = Signal(str)
     failed = Signal(str)
+    cancelled = Signal()
+
+    def _stop_requested(self) -> bool:
+        if self.isInterruptionRequested():
+            self.cancelled.emit()
+            return True
+        return False
 
     def run(self) -> None:
         work_dir = Path(tempfile.mkdtemp(prefix="cforma-runtime-"))
         try:
             url, expected_sha, expected_size = _release_asset_info()
+            if self._stop_requested():
+                return
             if not url:
                 raise RuntimeInstallError("У runtime asset отсутствует URL загрузки.")
 
@@ -136,6 +145,8 @@ class MediaRuntimeInstallWorker(QThread):
             with urllib.request.urlopen(request, timeout=45) as response, archive.open("wb") as output:
                 total = int(response.headers.get("Content-Length") or expected_size or 0)
                 while True:
+                    if self._stop_requested():
+                        return
                     chunk = response.read(256 * 1024)
                     if not chunk:
                         break
@@ -149,6 +160,8 @@ class MediaRuntimeInstallWorker(QThread):
                 if actual.lower() != expected_sha.lower():
                     raise RuntimeInstallError("SHA-256 медиадвижка не совпал.")
 
+            if self._stop_requested():
+                return
             self.status.emit("Устанавливаем медиадвижок…")
             unpack_dir = work_dir / "unpacked"
             unpack_dir.mkdir(parents=True, exist_ok=True)
@@ -160,6 +173,8 @@ class MediaRuntimeInstallWorker(QThread):
             if not ffmpeg or not ffprobe:
                 raise RuntimeInstallError("В runtime archive не найдены ffmpeg.exe и ffprobe.exe.")
 
+            if self._stop_requested():
+                return
             target = media_runtime_dir()
             target.mkdir(parents=True, exist_ok=True)
 
@@ -174,6 +189,7 @@ class MediaRuntimeInstallWorker(QThread):
 
             self.succeeded.emit(str(target))
         except Exception as exc:
-            self.failed.emit(str(exc))
+            if not self._stop_requested():
+                self.failed.emit(str(exc))
         finally:
             shutil.rmtree(work_dir, ignore_errors=True)

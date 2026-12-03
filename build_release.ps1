@@ -17,10 +17,6 @@ Write-Host "[0/7] Preparing build tools..."
 & powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\tools\fetch_qjs.ps1"
 & $Python tools\generate_version_info.py | Out-Null
 
-# Fail the release early if the YouTube PO-token provider cannot be imported.
-& $Python -c "import nodriver; import yt_dlp_plugins.extractor.getpot_wpc; print('YouTube WPC provider: OK')"
-if ($LASTEXITCODE -ne 0) { throw "YouTube WPC PO-token provider is not available in the build environment." }
-
 if (-not (Test-Path "bin\qjs.exe")) {
     throw "bin\qjs.exe is missing. QuickJS is required for YouTube support."
 }
@@ -47,9 +43,6 @@ Write-Host "[1/7] Building lightweight desktop app..."
     --icon "app\assets\cforma.ico" `
     --version-file "installer\windows_version_info.txt" `
     --paths "." `
-    --collect-all yt_dlp_plugins `
-    --hidden-import yt_dlp_plugins.extractor.getpot_wpc `
-    --collect-all nodriver `
     --collect-data yt_dlp_ejs `
     --hidden-import yt_dlp_ejs `
     --exclude-module tkinter `

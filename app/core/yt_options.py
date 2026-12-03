@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.core.runtime import find_chrome, find_qjs, is_youtube_url
+from app.core.runtime import find_qjs, is_youtube_url
 
 
 def common_options(url: str) -> dict[str, Any]:
@@ -13,33 +13,9 @@ def common_options(url: str) -> dict[str, Any]:
     }
 
     if is_youtube_url(url):
-        # Do not force mweb as the only YouTube client. When the PO-token provider
-        # is unavailable or fails to start, mweb can expose only a very small
-        # subset of formats (often the legacy low-resolution progressive stream).
-        #
-        # We ask yt-dlp for its current defaults first, keep web_embedded as an
-        # additional compatibility fallback, and still include mweb so the WPC
-        # provider can mint GVS PO tokens and unlock adaptive high-resolution
-        # streams when available.
-        youtube_args: dict[str, list[str]] = {
-            "player_client": ["default", "web_embedded", "mweb"],
-            "fetch_pot": ["always"],
-        }
-
-        extractor_args: dict[str, dict[str, list[str]]] = {
-            "youtube": youtube_args,
-        }
-
-        # WPC can auto-discover Chrome, but an explicit path is substantially more
-        # reliable in a frozen Windows build and avoids falling back to mweb
-        # without a usable PO token provider.
-        chrome = find_chrome()
-        if chrome:
-            extractor_args["youtubepot-wpc"] = {
-                "browser_path": [str(chrome)],
-            }
-
-        options["extractor_args"] = extractor_args
+        # yt-dlp selects its supported clients. QuickJS solves player
+        # challenges locally, without an external PO-token provider.
+        options["extractor_args"] = {"youtube": {"fetch_pot": ["never"]}}
 
         # yt-dlp-ejs needs an external JS runtime for current YouTube player
         # challenges. QuickJS-NG is bundled with the desktop build.
@@ -62,17 +38,14 @@ def friendly_error(message: str) -> str:
 
     if "sign in to confirm" in low and "not a bot" in low:
         return (
-            "YouTube отклонил запрос как автоматический. CFORMA использует PO Token provider, "
-            "но YouTube иногда дополнительно ограничивает конкретные IP. Попробуйте ещё раз немного позже "
-            "или смените сеть.\n\n"
-            f"Техническая ошибка:\n{msg}"
+            "YouTube запросил подтверждение аккаунта для этой сети. "
+            "Повторите попытку позже или попробуйте другое подключение."
         )
 
     if "po token" in low or "pot provider" in low:
         return (
-            "Не удалось получить YouTube PO Token. Убедитесь, что установлен Chrome или Chromium, "
-            "и повторите анализ ссылки.\n\n"
-            f"Техническая ошибка:\n{msg}"
+            "YouTube требует дополнительное подтверждение для этого формата. "
+            "Повторите анализ и выберите другое доступное качество."
         )
 
     if "javascript runtime" in low or "ejs" in low or "quickjs" in low or "qjs" in low:

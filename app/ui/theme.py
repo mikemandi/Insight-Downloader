@@ -2,9 +2,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QGuiApplication, QPalette
-from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import QEasingCurve, Qt, QVariantAnimation
+from PySide6.QtGui import QGuiApplication, QPainter, QPalette, QPixmap
+from PySide6.QtWidgets import QApplication, QDialog, QMainWindow, QStyle, QWidget
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,6 +100,52 @@ def system_theme_name() -> str:
 def resolve_theme(mode: str) -> Theme:
     selected = system_theme_name() if mode == "system" else mode
     return DARK if selected == "dark" else LIGHT
+
+
+class _ThemeFade(QWidget):
+    """Fade a single cached frame; apply the new style only once."""
+
+    def __init__(self, window: QWidget, snapshot: QPixmap) -> None:
+        super().__init__(window)
+        self.snapshot = snapshot
+        self.opacity = 1.0
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.setAttribute(Qt.WA_NoSystemBackground)
+        self.setGeometry(window.rect())
+        self.animation = QVariantAnimation(self)
+        self.animation.setDuration(190)
+        self.animation.setStartValue(1.0)
+        self.animation.setEndValue(0.0)
+        self.animation.setEasingCurve(QEasingCurve.OutCubic)
+        self.animation.valueChanged.connect(self._step)
+        self.animation.finished.connect(self.deleteLater)
+        self.show()
+        self.raise_()
+        self.animation.start()
+
+    def _step(self, opacity: float) -> None:
+        self.opacity = opacity
+        self.update()
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setOpacity(self.opacity)
+        painter.drawPixmap(0, 0, self.snapshot)
+
+
+def apply_theme(theme: Theme, animate: bool) -> None:
+    app = QApplication.instance()
+    snapshots = []
+    if animate and app.style().styleHint(QStyle.SH_Widget_Animate):
+        for window in app.topLevelWidgets():
+            if isinstance(window, (QMainWindow, QDialog)) and window.isVisible():
+                snapshots.append((window, window.grab()))
+                for fade in window.findChildren(_ThemeFade, options=Qt.FindDirectChildrenOnly):
+                    fade.hide()
+                    fade.deleteLater()
+    app.setStyleSheet(stylesheet(theme))
+    for window, snapshot in snapshots:
+        _ThemeFade(window, snapshot)
 
 
 def stylesheet(t: Theme) -> str:

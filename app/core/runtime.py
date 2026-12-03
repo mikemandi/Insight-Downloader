@@ -86,27 +86,6 @@ def find_qjs() -> Path | None:
     return find_executable("qjs")
 
 
-def find_chrome() -> Path | None:
-    candidates: list[Path] = []
-    if os.name == "nt":
-        for base in (
-            os.environ.get("PROGRAMFILES"),
-            os.environ.get("PROGRAMFILES(X86)"),
-            os.environ.get("LOCALAPPDATA"),
-        ):
-            if base:
-                candidates.append(Path(base) / "Google/Chrome/Application/chrome.exe")
-                candidates.append(Path(base) / "Chromium/Application/chrome.exe")
-    for candidate in candidates:
-        if candidate.is_file():
-            return candidate
-    for name in ("chrome", "google-chrome", "chromium", "chromium-browser"):
-        found = shutil.which(name)
-        if found:
-            return Path(found).resolve()
-    return None
-
-
 def is_youtube_url(url: str) -> bool:
     try:
         host = (urlparse(url).hostname or "").lower()

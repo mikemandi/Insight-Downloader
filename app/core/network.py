@@ -5,6 +5,7 @@ from __future__ import annotations
 import http.client
 import ipaddress
 import json
+import os
 import socket
 from time import monotonic
 from urllib.parse import urlencode
@@ -99,6 +100,12 @@ class YouTubeRequestsRH(RequestsRH):
 
 
 class MediaYoutubeDL(YoutubeDL):
+    def __init__(self, *args, **kwargs):
+        # The desktop app uses its bundled engine. Ignore external plugins,
+        # including a browser provider left over from an older installation.
+        os.environ["YTDLP_NO_PLUGINS"] = "1"
+        super().__init__(*args, **kwargs)
+
     def build_request_director(self, handlers, preferences=None):
         handlers = (YouTubeRequestsRH if handler is RequestsRH else handler for handler in handlers)
         return super().build_request_director(handlers, preferences)

@@ -1,5 +1,11 @@
 from __future__ import annotations
 
+# PyInstaller starts download workers through the same executable.
+if __name__ == "__main__":
+    from multiprocessing import freeze_support
+
+    freeze_support()
+
 import ctypes
 import os
 import sys
