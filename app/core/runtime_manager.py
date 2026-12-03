@@ -12,12 +12,9 @@ import py7zr
 from PySide6.QtCore import QThread, Signal
 
 from app import __version__
-from app.config import GITHUB_API_VERSION
+from app.config import GITHUB_API_VERSION, RUNTIME_ASSET_NAME, media_runtime_asset
 from app.core.runtime import media_runtime_dir
 from app.core.update_service import configured_repository
-
-RUNTIME_ASSET_NAME = "InsightMediaRuntime.7z"
-RUNTIME_CHECKSUM_NAME = f"{RUNTIME_ASSET_NAME}.sha256"
 
 
 class RuntimeInstallError(RuntimeError):
@@ -38,7 +35,7 @@ def _github_json(url: str) -> dict:
         headers={
             "Accept": "application/vnd.github+json",
             "X-GitHub-Api-Version": GITHUB_API_VERSION,
-            "User-Agent": f"InsightDownloader/{__version__}",
+            "User-Agent": f"CFORMA/{__version__}",
         },
     )
     with urllib.request.urlopen(request, timeout=15) as response:
@@ -48,7 +45,7 @@ def _github_json(url: str) -> dict:
 def _runtime_release_payload(repository: str) -> dict:
     """Use this app version's runtime when available, otherwise reuse latest.
 
-    Insight Media Runtime is intentionally version-independent. Falling back to
+    CFORMA Media Runtime is intentionally version-independent. Falling back to
     the latest published runtime also makes pre-release installer testing work
     before the new GitHub Release itself has been published.
     """
@@ -56,7 +53,7 @@ def _runtime_release_payload(repository: str) -> dict:
     tagged_url = f"https://api.github.com/repos/{repository}/releases/tags/{tag}"
     try:
         payload = _github_json(tagged_url)
-        if any(a.get("name") == RUNTIME_ASSET_NAME for a in payload.get("assets") or []):
+        if media_runtime_asset(payload.get("assets") or []):
             return payload
     except urllib.error.HTTPError as exc:
         if exc.code != 404:
@@ -79,10 +76,10 @@ def _release_asset_info() -> tuple[str, str | None, int]:
     try:
         payload = _runtime_release_payload(repository)
     except Exception as exc:
-        raise RuntimeInstallError(f"Не удалось получить данные Insight Media Runtime: {exc}") from exc
+        raise RuntimeInstallError(f"Не удалось получить данные CFORMA Media Runtime: {exc}") from exc
 
     assets = payload.get("assets") or []
-    asset = next((a for a in assets if a.get("name") == RUNTIME_ASSET_NAME), None)
+    asset = media_runtime_asset(assets)
     if not asset:
         release_name = str(payload.get("tag_name") or payload.get("name") or "latest")
         raise RuntimeInstallError(
@@ -93,12 +90,13 @@ def _release_asset_info() -> tuple[str, str | None, int]:
     sha256 = digest.split(":", 1)[1] if digest.startswith("sha256:") else None
 
     if not sha256:
-        checksum_asset = next((a for a in assets if a.get("name") == RUNTIME_CHECKSUM_NAME), None)
+        checksum_name = f"{asset['name']}.sha256"
+        checksum_asset = next((a for a in assets if a.get("name") == checksum_name), None)
         if checksum_asset and checksum_asset.get("browser_download_url"):
             try:
                 req = urllib.request.Request(
                     str(checksum_asset["browser_download_url"]),
-                    headers={"User-Agent": f"InsightDownloader/{__version__}"},
+                    headers={"User-Agent": f"CFORMA/{__version__}"},
                 )
                 with urllib.request.urlopen(req, timeout=10) as response:
                     candidate = response.read(4096).decode("ascii", errors="ignore").split()[0]
@@ -121,7 +119,7 @@ class MediaRuntimeInstallWorker(QThread):
     failed = Signal(str)
 
     def run(self) -> None:
-        work_dir = Path(tempfile.mkdtemp(prefix="insight-runtime-"))
+        work_dir = Path(tempfile.mkdtemp(prefix="cforma-runtime-"))
         try:
             url, expected_sha, expected_size = _release_asset_info()
             if not url:
@@ -131,7 +129,7 @@ class MediaRuntimeInstallWorker(QThread):
             self.status.emit("Скачиваем медиадвижок…")
             request = urllib.request.Request(
                 url,
-                headers={"User-Agent": f"InsightDownloader/{__version__}"},
+                headers={"User-Agent": f"CFORMA/{__version__}"},
             )
 
             downloaded = 0

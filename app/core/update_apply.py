@@ -16,7 +16,7 @@ def is_frozen() -> bool:
 
 
 def updater_path() -> Path:
-    return app_base_dir() / "InsightUpdater.exe"
+    return app_base_dir() / "CFORMAUpdater.exe"
 
 
 def can_self_update() -> bool:
@@ -32,9 +32,9 @@ def launch_self_update(archive: str | Path, version: str) -> None:
         raise RuntimeError("Архив обновления не найден.")
 
     source_updater = updater_path()
-    temp_root = Path(tempfile.gettempdir()) / "InsightDownloaderUpdater" / str(uuid.uuid4())
+    temp_root = Path(tempfile.gettempdir()) / "CFORMAUpdater" / str(uuid.uuid4())
     temp_root.mkdir(parents=True, exist_ok=True)
-    temp_updater = temp_root / "InsightUpdater.exe"
+    temp_updater = temp_root / "CFORMAUpdater.exe"
     shutil.copy2(source_updater, temp_updater)
 
     target_dir = app_base_dir().resolve()

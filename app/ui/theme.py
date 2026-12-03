@@ -34,50 +34,50 @@ class Theme:
 
 DARK = Theme(
     name="dark",
-    bg="#090D12",
-    surface="#0E141D",
-    surface_alt="#121A25",
-    field="#0B1119",
-    border="rgba(255,255,255,0.075)",
-    border_hover="rgba(255,255,255,0.16)",
-    text="#F4F7FB",
-    text_soft="#B9C3D1",
-    muted="#778397",
-    accent="#8C7CFF",
-    accent_hover="#9C8FFF",
-    accent_2="#A85CF7",
-    accent_text="#FFFFFF",
-    success="#48D7A0",
+    bg="#10121D",
+    surface="#1B2032",
+    surface_alt="#252B42",
+    field="#161A29",
+    border="#343C55",
+    border_hover="#626C8F",
+    text="#F4F4FC",
+    text_soft="#D4DAEA",
+    muted="#B3BCD2",
+    accent="#C2C5FF",
+    accent_hover="#D3D6FF",
+    accent_2="#C2C5FF",
+    accent_text="#202541",
+    success="#A8DFCE",
     warning="#F3BF62",
     danger="#FF6B7A",
-    progress="#1A222D",
-    selection="#1A2330",
-    overlay="#0D131C",
-    divider="rgba(255,255,255,0.055)",
+    progress="#2C334B",
+    selection="#303853",
+    overlay="#20263A",
+    divider="#333A50",
 )
 
 LIGHT = Theme(
     name="light",
-    bg="#F6F7F9",
+    bg="#F2F3F8",
     surface="#FFFFFF",
-    surface_alt="#F3F5F8",
-    field="#F8F9FB",
-    border="rgba(20,30,45,0.10)",
-    border_hover="rgba(20,30,45,0.22)",
-    text="#111722",
-    text_soft="#465266",
-    muted="#7B879A",
-    accent="#746BFF",
-    accent_hover="#655BFA",
-    accent_2="#A655F2",
+    surface_alt="#EBEDF5",
+    field="#F6F7FC",
+    border="#D6DAE6",
+    border_hover="#979FBA",
+    text="#1A2033",
+    text_soft="#424D65",
+    muted="#5C6780",
+    accent="#454C95",
+    accent_hover="#363D82",
+    accent_2="#454C95",
     accent_text="#FFFFFF",
-    success="#168A5A",
+    success="#1C6C54",
     warning="#9B6C19",
     danger="#CF5162",
-    progress="#E8EBF0",
-    selection="#EEF0F6",
+    progress="#DFE3F0",
+    selection="#E3E5F4",
     overlay="#FFFFFF",
-    divider="rgba(20,30,45,0.075)",
+    divider="#DADEE9",
 )
 
 
@@ -106,29 +106,34 @@ def stylesheet(t: Theme) -> str:
     return f"""
 QWidget {{
     color: {t.text};
-    font-family: 'Segoe UI Variable', 'Segoe UI';
+    font-family: 'Onest', 'Segoe UI Variable', 'Segoe UI';
     font-size: 13px;
     background: transparent;
 }}
 
-QMainWindow, QWidget#Root {{ background: {t.bg}; }}
+QMainWindow, QWidget#Root, QWidget#Canvas, QScrollArea {{ background: {t.bg}; }}
+QFrame#Masthead {{ background: {t.surface}; border-bottom: 1px solid {t.divider}; }}
+QFrame#WorkspacePanel {{ background: {t.surface}; border: 1px solid {t.border}; border-radius: 22px; }}
+QFrame#ModeSelector {{ background: {t.field}; border: 1px solid {t.border}; border-radius: 14px; }}
+QLabel#Descriptor {{ color: {t.muted}; font-size: 9px; font-weight: 650; }}
 
-QLabel#Brand {{ font-size: 17px; font-weight: 650; color: {t.text}; }}
-QLabel#PageTitle, QLabel#ShellTitle, QLabel#DialogTitle {{ font-size: 22px; font-weight: 650; color: {t.text}; }}
-QLabel#SectionTitle {{ font-size: 15px; font-weight: 600; color: {t.text}; }}
-QLabel#MediaTitle {{ font-size: 16px; font-weight: 600; color: {t.text}; }}
+QLabel#Brand {{ font-size: 22px; font-weight: 800; color: {t.text}; }}
+QLabel#PageTitle {{ font-size: 32px; font-weight: 800; color: {t.text}; }}
+QLabel#ShellTitle, QLabel#DialogTitle {{ font-size: 24px; font-weight: 750; color: {t.text}; }}
+QLabel#SectionTitle {{ font-size: 18px; font-weight: 725; color: {t.text}; }}
+QLabel#MediaTitle {{ font-size: 19px; font-weight: 725; color: {t.text}; }}
 QLabel#Strong {{ font-size: 13px; font-weight: 600; color: {t.text}; }}
 QLabel#Muted {{ color: {t.muted}; }}
 QLabel#Soft {{ color: {t.text_soft}; }}
 QLabel#Tiny {{ font-size: 11px; color: {t.muted}; }}
-QLabel#FieldLabel {{ font-size: 12px; font-weight: 550; color: {t.text_soft}; }}
+QLabel#FieldLabel {{ font-size: 13px; font-weight: 650; color: {t.text_soft}; }}
 QLabel#SuccessText {{ color: {t.success}; font-weight: 600; }}
 QLabel#WarningText {{ color: {t.warning}; font-weight: 600; }}
 QLabel#DangerText {{ color: {t.danger}; font-weight: 600; }}
 QLabel#AboutTitle {{ font-size: 15px; font-weight: 650; color: {t.text}; }}
 QLabel#AboutMeta {{ font-size: 12px; color: {t.muted}; }}
 QLabel#SheetTitle {{ font-size: 15px; font-weight: 650; color: {t.text}; }}
-QLabel#SheetMessage {{ color: {t.text_soft}; line-height: 1.35; }}
+QLabel#SheetMessage {{ color: {t.text_soft};  }}
 
 QFrame#HeaderDivider,
 QFrame#PaneDivider,
@@ -146,7 +151,7 @@ QFrame#PreviewSurface {{
 QFrame#InfoStrip {{
     background: {t.surface_alt};
     border: none;
-    border-radius: 10px;
+    border-radius: 13px;
 }}
 
 QFrame#DownloadState {{
@@ -157,7 +162,7 @@ QFrame#DownloadState {{
 QFrame#SuccessState {{
     background: {t.surface_alt};
     border: none;
-    border-radius: 10px;
+    border-radius: 13px;
 }}
 
 QFrame#SettingsPanel {{
@@ -169,7 +174,7 @@ QFrame#SettingsPanel {{
 QFrame#DiagnosticsPanel {{
     background: {t.surface_alt};
     border: none;
-    border-radius: 10px;
+    border-radius: 13px;
 }}
 QLabel#StatusDotReady, QLabel#StatusReady {{ color: {t.success}; }}
 QLabel#StatusDotMissing, QLabel#StatusMissing {{ color: {t.warning}; }}
@@ -180,7 +185,7 @@ QLineEdit {{
     background: {t.field};
     color: {t.text};
     border: 1px solid {t.border};
-    border-radius: 10px;
+    border-radius: 13px;
     padding: 0 13px;
     selection-background-color: {t.selection};
 }}
@@ -193,7 +198,7 @@ QComboBox {{
     background: {t.field};
     color: {t.text};
     border: 1px solid {t.border};
-    border-radius: 10px;
+    border-radius: 13px;
     padding: 0 34px 0 12px;
 }}
 QComboBox:hover {{ border-color: {t.border_hover}; }}
@@ -214,7 +219,7 @@ QComboBox QAbstractItemView {{
 QPushButton {{
     min-height: 38px;
     padding: 0 13px;
-    border-radius: 10px;
+    border-radius: 13px;
     background: {t.surface_alt};
     color: {t.text};
     border: 1px solid {t.border};
@@ -225,14 +230,15 @@ QPushButton:pressed {{ background: {t.surface_alt}; border-color: {t.accent}; }}
 QPushButton:disabled {{ color: {t.muted}; border-color: {t.border}; background: {t.surface_alt}; }}
 
 QPushButton#Primary {{
+    border-radius: 21px;
     min-height: 42px;
     color: {t.accent_text};
     border: none;
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {t.accent}, stop:1 {t.accent_2});
+    background: {t.accent};
 }}
 QPushButton#Primary:hover {{
     border: none;
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {t.accent_hover}, stop:1 {t.accent_2});
+    background: {t.accent_hover};
 }}
 QPushButton#Primary:pressed {{ border: none; background: {t.accent}; }}
 QPushButton#Primary:disabled {{
@@ -242,6 +248,7 @@ QPushButton#Primary:disabled {{
 }}
 
 QPushButton#Secondary {{
+    border-radius: 21px;
     min-height: 40px;
     background: transparent;
     border: 1px solid {t.border};
@@ -272,7 +279,7 @@ QPushButton#TextButton {{
     color: {t.text_soft};
     padding: 0 4px;
 }}
-QPushButton#TextButton:hover {{ color: {t.text}; background: transparent; border: none; }}
+QPushButton#TextButton:hover {{ color: {t.accent}; background: transparent; border: none; }}
 QPushButton#LinkButton {{
     min-height: 28px;
     background: transparent;
@@ -294,15 +301,18 @@ QPushButton#DisclosureButton {{
 QPushButton#DisclosureButton:hover {{ color: {t.text}; background: transparent; border: none; }}
 QPushButton#Danger {{ color: {t.danger}; background: transparent; border: none; }}
 
+QPushButton#PasteButton {{ min-height: 42px; border-radius: 19px; }}
 QPushButton#IconButton {{
     min-height: 36px; max-height: 36px;
     min-width: 36px; max-width: 36px;
     padding: 0;
-    border-radius: 10px;
+    border-radius: 13px;
     background: transparent;
     border: none;
     color: {t.muted};
 }}
+QPushButton:focus, QPushButton#SegmentButton:focus, QPushButton#IconButton:focus {{ border: 2px solid {t.accent}; }}
+QPushButton#Primary:focus {{ border: 2px solid {t.text}; }}
 QPushButton#IconButton:hover {{ background: {t.selection}; color: {t.text}; border: none; }}
 QPushButton#IconButton:pressed {{ background: {t.surface_alt}; border: none; }}
 
@@ -316,19 +326,20 @@ QPushButton#UpdateButton {{
 }}
 
 QPushButton#SegmentButton {{
-    min-height: 36px;
+    padding: 0 6px;
+    min-height: 32px;
     border-radius: 9px;
     background: transparent;
     color: {t.muted};
     border: none;
 }}
-QPushButton#SegmentButton:checked {{
-    color: {t.text};
-    background: {t.selection};
-    border: 1px solid {t.border_hover};
+QPushButton#SegmentButton:checked, QPushButton#SegmentButton:checked:hover {{
+    color: {t.accent_text};
+    background: {t.accent};
+    border: none;
 }}
 QPushButton#SegmentButton:hover {{ color: {t.text}; background: {t.selection}; border: none; }}
-QPushButton#SegmentButton:checked:hover {{ border: 1px solid {t.border_hover}; }}
+QPushButton#SegmentButton:checked:hover {{ background: {t.accent_hover}; color: {t.accent_text}; }}
 
 QLabel#Preview {{
     color: {t.muted};
@@ -341,7 +352,7 @@ QLabel#Preview {{
 QCheckBox::indicator {{
     width: 36px;
     height: 20px;
-    border-radius: 10px;
+    border-radius: 13px;
     background: {t.progress};
     border: 1px solid {t.border};
 }}
@@ -358,7 +369,7 @@ QProgressBar {{
 }}
 QProgressBar::chunk {{
     border-radius: 3px;
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {t.accent}, stop:1 {t.accent_2});
+    background: {t.accent};
 }}
 
 QLabel#Percent {{
@@ -378,7 +389,7 @@ QLabel#Toast {{
     font-weight: 600;
 }}
 
-QWidget#BottomSheetOverlay {{ background: rgba(0,0,0,0.42); }}
+QWidget#BottomSheetOverlay {{ background: rgba(10,12,22,145); }}
 QFrame#BottomSheet {{
     background: {t.overlay};
     border: 1px solid {t.border_hover};
@@ -389,7 +400,7 @@ QDialog {{ background: {t.bg}; }}
 QTextBrowser#ReleaseNotes {{
     background: {t.surface};
     border: 1px solid {t.border};
-    border-radius: 10px;
+    border-radius: 13px;
     padding: 8px;
 }}
 QToolTip {{

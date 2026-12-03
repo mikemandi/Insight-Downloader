@@ -59,14 +59,14 @@ def _copy_payload(staging: Path, target: Path) -> None:
 def _show_error(message: str) -> None:
     try:
         if os.name == "nt":
-            ctypes.windll.user32.MessageBoxW(0, message, "Insight Downloader Updater", 0x10)
+            ctypes.windll.user32.MessageBoxW(0, message, "CFORMA Updater", 0x10)
     except Exception:
         pass
 
 
 def _write_log(message: str) -> None:
     try:
-        base = Path(os.environ.get("LOCALAPPDATA") or tempfile.gettempdir()) / "Insight Downloader"
+        base = Path(os.environ.get("LOCALAPPDATA") or tempfile.gettempdir()) / "CFORMA"
         base.mkdir(parents=True, exist_ok=True)
         with (base / "updater.log").open("a", encoding="utf-8") as stream:
             stream.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')}  {message}\n")
@@ -105,7 +105,7 @@ def main() -> int:
     _wait_for_process(args.pid)
     time.sleep(0.4)
 
-    staging = Path(tempfile.mkdtemp(prefix="InsightDownloaderUpdate-"))
+    staging = Path(tempfile.mkdtemp(prefix="CFORMAUpdate-"))
     try:
         _safe_extract(archive, staging)
         _copy_payload(staging, target)

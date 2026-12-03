@@ -5,7 +5,7 @@ import os
 import sys
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QIcon
+from PySide6.QtGui import QFont, QFontDatabase, QIcon
 from PySide6.QtWidgets import QApplication
 
 from app.config import APP_ID, APP_NAME, PUBLISHER
@@ -26,7 +26,7 @@ def _apply_native_windows_icon(window: MainWindow, icon_path: str) -> None:
     """Force both small/titlebar and large/taskbar icons on Windows.
 
     Qt normally does this itself, but Python development launches and old taskbar
-    cache entries can otherwise keep showing the previous Insight glyph.
+    cache entries can otherwise keep showing the previous glyph.
     """
     if os.name != "nt":
         return
@@ -60,7 +60,14 @@ def main() -> int:
     app.setApplicationDisplayName(APP_NAME)
     app.setOrganizationName(PUBLISHER)
 
-    icon_path = resource_path("app", "assets", "insight.ico")
+    font_id = QFontDatabase.addApplicationFont(str(resource_path("app", "assets", "Onest.ttf")))
+    families = QFontDatabase.applicationFontFamilies(font_id)
+    if families:
+        font = QFont(app.font())
+        font.setFamily(families[0])
+        app.setFont(font)
+
+    icon_path = resource_path("app", "assets", "cforma.ico")
     if icon_path.exists():
         icon = QIcon(str(icon_path))
         app.setWindowIcon(icon)

@@ -2,7 +2,7 @@
 setlocal
 cd /d "%~dp0"
 
-echo [Insight Downloader] Preparing development environment...
+echo [CFORMA] Preparing development environment...
 
 where py >nul 2>&1
 if errorlevel 1 (

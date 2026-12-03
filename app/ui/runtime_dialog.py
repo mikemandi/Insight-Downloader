@@ -20,7 +20,7 @@ class RuntimeInstallDialog(QDialog):
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self.worker: MediaRuntimeInstallWorker | None = None
-        self.setWindowTitle("Медиадвижок Insight")
+        self.setWindowTitle("Медиадвижок CFORMA")
         self.setModal(True)
         self.setFixedWidth(440)
 
@@ -33,7 +33,7 @@ class RuntimeInstallDialog(QDialog):
         layout.addWidget(title)
 
         text = QLabel(
-            "Для объединения видео и аудио, а также MP3/WAV Insight использует FFmpeg. "
+            "Для объединения видео и аудио, а также сохранения MP3 и WAV нужен FFmpeg. "
             "Мы скачиваем его один раз и храним отдельно от приложения, поэтому сам установщик остаётся компактным."
         )
         text.setWordWrap(True)
@@ -109,3 +109,13 @@ class RuntimeInstallDialog(QDialog):
         self.detail.setWordWrap(True)
         self.install_button.setEnabled(True)
         self.cancel_button.setEnabled(True)
+
+    def reject(self) -> None:
+        if not self.worker or not self.worker.isRunning():
+            super().reject()
+
+    def closeEvent(self, event) -> None:
+        if self.worker and self.worker.isRunning():
+            event.ignore()
+            return
+        super().closeEvent(event)

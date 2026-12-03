@@ -1,8 +1,8 @@
-﻿$ErrorActionPreference = "Stop"
+$ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 
 $Python = ".\.venv\Scripts\python.exe"
-$MainDist = "dist\Insight Downloader"
+$MainDist = "dist\CFORMA"
 $ReleaseDir = "release"
 $ReleaseConfigPath = "release_config.json"
 
@@ -43,11 +43,11 @@ Write-Host "[1/7] Building lightweight desktop app..."
     --clean `
     --windowed `
     --optimize 2 `
-    --name "Insight Downloader" `
-    --icon "app\assets\insight.ico" `
+    --name "CFORMA" `
+    --icon "app\assets\cforma.ico" `
     --version-file "installer\windows_version_info.txt" `
     --paths "." `
-    --collect-submodules yt_dlp_plugins `
+    --collect-all yt_dlp_plugins `
     --hidden-import yt_dlp_plugins.extractor.getpot_wpc `
     --collect-all nodriver `
     --collect-data yt_dlp_ejs `
@@ -64,14 +64,15 @@ Write-Host "[2/7] Building updater helper..."
     --onefile `
     --windowed `
     --optimize 2 `
-    --name "InsightUpdater" `
-    --icon "app\assets\insight.ico" `
+    --name "CFORMAUpdater" `
+    --icon "app\assets\cforma.ico" `
     app\updater_main.py
 if ($LASTEXITCODE -ne 0) { throw "Updater PyInstaller build failed." }
-Copy-Item "dist\InsightUpdater.exe" "$MainDist\InsightUpdater.exe" -Force
+Copy-Item "dist\CFORMAUpdater.exe" "$MainDist\CFORMAUpdater.exe" -Force
 
 # Resolve GitHub repository: env -> config -> git origin -> prompt
-$Repository = $env:INSIGHT_GITHUB_REPOSITORY
+$Repository = $env:CFORMA_GITHUB_REPOSITORY
+if (-not $Repository) { $Repository = $env:INSIGHT_GITHUB_REPOSITORY }
 if (-not $Repository -and (Test-Path $ReleaseConfigPath)) {
     try {
         $ReleaseConfig = Get-Content $ReleaseConfigPath -Raw | ConvertFrom-Json
@@ -132,10 +133,10 @@ Write-Host "[4/7] Packaging media runtime separately..."
 if ($LASTEXITCODE -ne 0) { throw "Media runtime packaging failed." }
 
 Write-Host "[5/7] Creating app update package..."
-$UpdateZip = "$ReleaseDir\InsightDownloader-update.zip"
+$UpdateZip = "$ReleaseDir\CFORMA-update.zip"
 Compress-Archive -Path "$MainDist\*" -DestinationPath $UpdateZip -CompressionLevel Optimal
 $Hash = (Get-FileHash $UpdateZip -Algorithm SHA256).Hash.ToLowerInvariant()
-Set-Content "$UpdateZip.sha256" "$Hash  InsightDownloader-update.zip" -Encoding ASCII
+Set-Content "$UpdateZip.sha256" "$Hash  CFORMA-update.zip" -Encoding ASCII
 
 Write-Host "[6/7] Building installer..."
 $CandidatePaths = @(
@@ -154,7 +155,7 @@ if ($Candidates.Count -gt 0) {
 }
 if ($ISCC) {
     Write-Host "Using Inno Setup: $ISCC"
-    & "$ISCC" "/DMyAppVersion=$Version" "installer\InsightDownloader.iss"
+    & "$ISCC" "/DMyAppVersion=$Version" "installer\CFORMA.iss"
     if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed with exit code $LASTEXITCODE." }
 } else {
     Write-Warning "Inno Setup not found. Install it with: winget install --id JRSoftware.InnoSetup -e"

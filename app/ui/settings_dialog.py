@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QPushButton,
+    QScrollArea,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
@@ -28,8 +29,8 @@ class SettingsDialog(QDialog):
     checkUpdatesRequested = Signal()
 
     BASE_WIDTH = 560
-    BASE_HEIGHT = 646
-    EXPANDED_HEIGHT = 742
+    BASE_HEIGHT = 620
+    EXPANDED_HEIGHT = 728
 
     def __init__(
         self,
@@ -40,13 +41,24 @@ class SettingsDialog(QDialog):
     ) -> None:
         super().__init__(parent)
         self.output_dir = Path(output_dir)
-        self.setWindowTitle("Настройки Insight Downloader")
+        self.setWindowTitle("Настройки CFORMA")
         self.setModal(True)
-        self.setFixedSize(self.BASE_WIDTH, self.BASE_HEIGHT)
+        self.setMinimumSize(450, 340)
+        self.resize(self.BASE_WIDTH, min(self.BASE_HEIGHT, self.screen().availableGeometry().height() - 48))
         self.setWindowFlag(Qt.WindowContextHelpButtonHint, False)
 
-        root = QVBoxLayout(self)
-        root.setContentsMargins(26, 24, 26, 22)
+        shell = QVBoxLayout(self)
+        shell.setContentsMargins(0, 0, 0, 0)
+        shell.setSpacing(0)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        content = QWidget()
+        content.setObjectName("Canvas")
+        scroll.setWidget(content)
+        shell.addWidget(scroll, 1)
+        root = QVBoxLayout(content)
+        root.setContentsMargins(24, 18, 24, 0)
         root.setSpacing(0)
 
         heading = QLabel("Настройки")
@@ -75,9 +87,9 @@ class SettingsDialog(QDialog):
         appearance_row.addWidget(self.theme_combo)
         root.addLayout(appearance_row)
 
-        root.addSpacing(20)
+        root.addSpacing(12)
         root.addWidget(self._divider())
-        root.addSpacing(20)
+        root.addSpacing(12)
 
         # Downloads
         root.addWidget(self._section_label("Загрузки"))
@@ -90,17 +102,17 @@ class SettingsDialog(QDialog):
         folder_row.addStretch()
         self.folder_value = ElideLabel(str(self.output_dir))
         self.folder_value.setObjectName("Muted")
-        self.folder_value.setFixedWidth(205)
-        folder_row.addWidget(self.folder_value)
+        self.folder_value.setMaximumWidth(205)
+        folder_row.addWidget(self.folder_value, 2)
         change_folder = QPushButton("Изменить")
         change_folder.setObjectName("TextButton")
         change_folder.clicked.connect(self._choose_folder)
         folder_row.addWidget(change_folder)
         root.addLayout(folder_row)
 
-        root.addSpacing(20)
+        root.addSpacing(12)
         root.addWidget(self._divider())
-        root.addSpacing(20)
+        root.addSpacing(12)
 
         # Updates
         root.addWidget(self._section_label("Обновления"))
@@ -127,16 +139,16 @@ class SettingsDialog(QDialog):
         check_row.addWidget(check_button)
         root.addLayout(check_row)
 
-        root.addSpacing(24)
+        root.addSpacing(16)
         root.addWidget(self._divider())
-        root.addSpacing(24)
+        root.addSpacing(16)
 
         # About — no duplicated publisher line.
         about_row = QHBoxLayout()
         about_row.setSpacing(13)
         icon = QLabel()
         icon.setFixedSize(44, 44)
-        icon_path = resource_path("app", "assets", "insight_app_icon.png")
+        icon_path = resource_path("app", "assets", "cforma_mark.png")
         if icon_path.exists():
             pix = QPixmap(str(icon_path))
             if not pix.isNull():
@@ -145,11 +157,11 @@ class SettingsDialog(QDialog):
 
         about_text = QVBoxLayout()
         about_text.setSpacing(2)
-        name = QLabel("Insight Downloader")
+        name = QLabel("CFORMA")
         name.setObjectName("AboutTitle")
         version = QLabel(f"Версия {__version__}")
         version.setObjectName("AboutMeta")
-        copyright_text = QLabel("© 2026 Insight Development")
+        copyright_text = QLabel("Developed by Insight")
         copyright_text.setObjectName("AboutMeta")
         about_text.addWidget(name)
         about_text.addWidget(version)
@@ -181,13 +193,14 @@ class SettingsDialog(QDialog):
         root.addStretch()
 
         buttons = QHBoxLayout()
+        buttons.setContentsMargins(24, 10, 24, 18)
         buttons.addStretch()
         done = QPushButton("Готово")
         done.setObjectName("Secondary")
         done.setFixedWidth(88)
         done.clicked.connect(self.accept)
         buttons.addWidget(done)
-        root.addLayout(buttons)
+        shell.addLayout(buttons)
 
     @staticmethod
     def _section_label(text: str) -> QLabel:
@@ -236,7 +249,8 @@ class SettingsDialog(QDialog):
     def _toggle_diagnostics(self, checked: bool) -> None:
         self.diagnostics.setVisible(checked)
         self.diagnostics_toggle.setText("Диагностика  ⌃" if checked else "Диагностика  ⌄")
-        self.setFixedHeight(self.EXPANDED_HEIGHT if checked else self.BASE_HEIGHT)
+        preferred = self.EXPANDED_HEIGHT if checked else self.BASE_HEIGHT
+        self.resize(self.width(), min(preferred, self.screen().availableGeometry().height() - 48))
 
     @staticmethod
     def _select(combo: ChevronComboBox, value: str) -> None:

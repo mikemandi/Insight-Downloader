@@ -3,7 +3,7 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QSettings, Qt, QTimer
+from PySide6.QtCore import Qt, QThread, QTimer
 from PySide6.QtGui import QGuiApplication, QIcon, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QSizePolicy,
+    QScrollArea,
     QStackedWidget,
     QSystemTrayIcon,
     QVBoxLayout,
@@ -28,7 +29,7 @@ from app.core.downloader import DownloadWorker
 from app.core.extractor import ExtractWorker, ThumbnailWorker
 from app.core.formatting import format_duration, format_eta, human_bytes, human_speed
 from app.core.media import MediaInfo
-from app.core.runtime import find_ffmpeg_dir, open_path, resource_path
+from app.core.runtime import app_settings, find_ffmpeg_dir, open_path, resource_path
 from app.core.runtime_manager import MediaRuntimeInstallWorker
 from app.core.update_apply import can_self_update, launch_self_update
 from app.core.update_service import (
@@ -46,6 +47,7 @@ from app.ui.widgets import (
     ChevronComboBox,
     ElideLabel,
     GlowButton,
+    MediaArtwork,
     ModeSelector,
     PreviewLabel,
     SettingsButton,
@@ -55,15 +57,15 @@ from app.ui.widgets import (
 
 
 class MainWindow(QMainWindow):
-    """Fixed, compact production UI built around one primary workflow."""
+    """Downloader workspace within the CFORMA media toolkit."""
 
-    WINDOW_WIDTH = 1000
-    WINDOW_HEIGHT = 720
+    WINDOW_WIDTH = 1040
+    WINDOW_HEIGHT = 718
 
     def __init__(self) -> None:
         super().__init__()
 
-        self.settings = QSettings("Insight Development", "Insight Downloader")
+        self.settings = app_settings()
         self.media: MediaInfo | None = None
         self.extract_worker: ExtractWorker | None = None
         self.thumbnail_worker: ThumbnailWorker | None = None
@@ -81,13 +83,18 @@ class MainWindow(QMainWindow):
         self.theme_mode = str(self.settings.value("theme", "system"))
         self.auto_updates = self._setting_bool("auto_updates", True)
         self._pending_download_after_runtime = False
+        self._closing = False
+        self._close_timer = QTimer(self)
+        self._close_timer.setInterval(200)
+        self._close_timer.timeout.connect(self.close)
 
-        self.setWindowTitle("Insight Downloader")
-        self.setFixedSize(self.WINDOW_WIDTH, self.WINDOW_HEIGHT)
-        self.setWindowFlag(Qt.WindowMaximizeButtonHint, False)
+        self.setWindowTitle("CFORMA")
+        self.setMinimumSize(720, 440)
+        available = self.screen().availableGeometry()
+        self.resize(min(self.WINDOW_WIDTH, available.width()), min(self.WINDOW_HEIGHT, available.height() - 48))
         self.setAcceptDrops(True)
 
-        icon_path = resource_path("app", "assets", "insight.ico")
+        icon_path = resource_path("app", "assets", "cforma.ico")
         if icon_path.exists():
             self.setWindowIcon(QIcon(str(icon_path)))
 
@@ -97,6 +104,7 @@ class MainWindow(QMainWindow):
         self._apply_theme()
         self._connect_system_theme_listener()
         self._install_shortcuts()
+        self.url_input.setFocus()
         self._schedule_update_check()
         self._schedule_media_runtime_bootstrap()
 
@@ -108,62 +116,78 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(root)
 
         outer = QVBoxLayout(root)
-        outer.setContentsMargins(24, 18, 24, 20)
+        outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
+        header = self._build_header()
+        outer.addWidget(header)
 
-        outer.addWidget(self._build_header())
-        outer.addSpacing(12)
-
-        divider = QFrame()
-        divider.setObjectName("HeaderDivider")
-        divider.setFixedHeight(1)
-        outer.addWidget(divider)
-        outer.addSpacing(18)
-
-        intro = QVBoxLayout()
-        intro.setSpacing(2)
-        title = QLabel("Скачать видео или аудио")
+        # Shorter desktop work areas can scroll without hiding the file actions.
+        scroll = QScrollArea()
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        canvas = QWidget()
+        canvas.setObjectName("Canvas")
+        content = QVBoxLayout(canvas)
+        content.setContentsMargins(28, 20, 28, 18)
+        content.setSpacing(0)
+        title = QLabel("Загрузка медиа")
         title.setObjectName("PageTitle")
-        subtitle = QLabel("Вставьте ссылку — Insight определит источник и доступные форматы.")
-        subtitle.setObjectName("Muted")
-        intro.addWidget(title)
-        intro.addWidget(subtitle)
-        outer.addLayout(intro)
-        outer.addSpacing(14)
-
-        outer.addLayout(self._build_url_row())
-        outer.addSpacing(16)
+        content.addWidget(title)
+        content.addSpacing(2)
+        intro = QLabel("Скачивайте видео и аудио с YouTube, VK Видео, Rutube и других сайтов.")
+        intro.setObjectName("Muted")
+        intro.setWordWrap(True)
+        content.addWidget(intro)
+        content.addSpacing(14)
+        content.addLayout(self._build_url_row())
+        content.addSpacing(20)
 
         body = QHBoxLayout()
-        body.setSpacing(18)
-        body.addWidget(self._build_media_pane(), 1)
-
-        pane_divider = QFrame()
-        pane_divider.setObjectName("PaneDivider")
-        pane_divider.setFixedWidth(1)
-        body.addWidget(pane_divider)
-
-        body.addWidget(self._build_control_pane())
-        outer.addLayout(body, 1)
+        body.setSpacing(14)
+        body.addWidget(self._build_media_pane(), 3)
+        body.addWidget(self._build_control_pane(), 2)
+        content.addLayout(body, 1)
+        content.addSpacing(14)
+        footer = QHBoxLayout()
+        credit = QLabel("Developed by Insight")
+        credit.setObjectName("AboutMeta")
+        footer.addWidget(credit)
+        footer.addStretch()
+        tagline = QLabel("Download. Convert. Transform.")
+        tagline.setObjectName("AboutMeta")
+        footer.addWidget(tagline)
+        content.addLayout(footer)
+        scroll.setWidget(canvas)
+        outer.addWidget(scroll, 1)
 
         self.toast = Toast(root)
         self.bottom_sheet = BottomSheet(root)
+        self.bottom_sheet.opened.connect(header.setDisabled)
+        self.bottom_sheet.opened.connect(scroll.setDisabled)
 
     def _build_header(self) -> QWidget:
-        header = QWidget()
-        header.setFixedHeight(44)
+        header = QFrame()
+        header.setObjectName("Masthead")
+        header.setFixedHeight(68)
         layout = QHBoxLayout(header)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(10)
+        layout.setContentsMargins(28, 0, 28, 0)
+        layout.setSpacing(11)
 
         self.logo = QLabel()
-        self.logo.setFixedSize(32, 32)
+        self.logo.setFixedSize(38, 38)
         self._load_logo()
         layout.addWidget(self.logo)
-
-        brand = QLabel("Insight Downloader")
+        lockup = QVBoxLayout()
+        lockup.setSpacing(0)
+        lockup.setAlignment(Qt.AlignVCenter)
+        brand = QLabel("CFORMA")
         brand.setObjectName("Brand")
-        layout.addWidget(brand)
+        lockup.addWidget(brand)
+        descriptor = QLabel("M E D I A   T O O L K I T")
+        descriptor.setObjectName("Descriptor")
+        lockup.addWidget(descriptor)
+        layout.addLayout(lockup)
         layout.addStretch()
 
         self.update_button = GlowButton("Обновить")
@@ -182,30 +206,36 @@ class MainWindow(QMainWindow):
         row.setSpacing(8)
 
         self.url_input = QLineEdit()
-        self.url_input.setPlaceholderText("Вставьте ссылку на YouTube, VK Video, Rutube и другие сайты")
+        self.url_input.setPlaceholderText("Ссылка на видео или аудио")
+        self.url_input.setAccessibleName("Ссылка на видео или аудио")
+        self.url_input.setToolTip("Перейти к ссылке — Ctrl+L")
         self.url_input.setClearButtonEnabled(True)
         self.url_input.returnPressed.connect(self.analyze_url)
+        self.url_input.textChanged.connect(self._source_edited)
         row.addWidget(self.url_input, 1)
 
-        paste = QPushButton("Вставить")
-        paste.setObjectName("GhostButton")
-        paste.setFixedWidth(82)
-        paste.clicked.connect(self.paste_clipboard)
-        row.addWidget(paste)
+        self.paste_button = QPushButton("Вставить")
+        self.paste_button.setObjectName("PasteButton")
+        self.paste_button.setCursor(Qt.PointingHandCursor)
+        self.paste_button.clicked.connect(self.paste_clipboard)
+        row.addWidget(self.paste_button)
 
         self.analyze_button = GlowButton("Анализировать", glow=True)
         self.analyze_button.setObjectName("Primary")
-        self.analyze_button.setFixedWidth(138)
+        self.analyze_button.setMinimumWidth(140)
         self.analyze_button.clicked.connect(self.analyze_url)
         row.addWidget(self.analyze_button)
         return row
 
     def _build_media_pane(self) -> QWidget:
-        pane = QWidget()
-        pane.setFixedWidth(620)
+        pane = QFrame()
+        pane.setObjectName("WorkspacePanel")
         layout = QVBoxLayout(pane)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(0)
+        layout.setContentsMargins(20, 18, 20, 18)
+        layout.setSpacing(12)
+        title = QLabel("Предпросмотр")
+        title.setObjectName("SectionTitle")
+        layout.addWidget(title)
 
         self.media_stack = QStackedWidget()
         self.media_stack.addWidget(self._build_empty_media_page())
@@ -217,30 +247,18 @@ class MainWindow(QMainWindow):
     def _build_empty_media_page(self) -> QWidget:
         page = QWidget()
         layout = QVBoxLayout(page)
-        layout.setContentsMargins(24, 26, 24, 34)
-        layout.setSpacing(8)
-        layout.addStretch(2)
-
-        mark = QLabel()
-        mark.setAlignment(Qt.AlignCenter)
-        mark_path = resource_path("app", "assets", "insight_app_icon.png")
-        if mark_path.exists():
-            pix = QPixmap(str(mark_path))
-            if not pix.isNull():
-                mark.setPixmap(pix.scaled(48, 48, Qt.KeepAspectRatio, Qt.SmoothTransformation))
-        layout.addWidget(mark)
-        layout.addSpacing(6)
-
-        title = QLabel("Готов к новой загрузке")
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        layout.addWidget(MediaArtwork(), 1)
+        layout.addSpacing(12)
+        title = QLabel("Добавьте ссылку")
         title.setObjectName("MediaTitle")
-        title.setAlignment(Qt.AlignCenter)
         layout.addWidget(title)
-
-        text = QLabel("Вставьте ссылку сверху или перетащите её в окно.")
-        text.setObjectName("Muted")
-        text.setAlignment(Qt.AlignCenter)
-        layout.addWidget(text)
-        layout.addStretch(3)
+        layout.addSpacing(2)
+        hint = QLabel("Можно перетащить её прямо в окно.")
+        hint.setObjectName("Muted")
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
         return page
 
     def _build_result_media_page(self) -> QWidget:
@@ -252,30 +270,35 @@ class MainWindow(QMainWindow):
         self.preview = PreviewLabel()
         self.preview.setObjectName("Preview")
         self.preview.setText("Загрузка превью…")
-        self.preview.setFixedHeight(320)
-        self.preview.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        layout.addWidget(self.preview)
+        self.preview.setMinimumHeight(140)
+        self.preview.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Expanding)
+        layout.addWidget(self.preview, 1)
         layout.addSpacing(3)
 
         self.video_title = QLabel()
         self.video_title.setObjectName("MediaTitle")
+        self.video_title.setTextFormat(Qt.PlainText)
         self.video_title.setWordWrap(True)
-        self.video_title.setMaximumHeight(42)
+        self.video_title.setMaximumHeight(50)
         layout.addWidget(self.video_title)
 
         # Production-style metadata: one compact line, no API-looking repetition.
         self.video_meta = ElideLabel()
         self.video_meta.setObjectName("Muted")
         layout.addWidget(self.video_meta)
-        layout.addStretch()
         return page
 
     def _build_control_pane(self) -> QWidget:
-        pane = QWidget()
-        pane.setFixedWidth(280)
+        pane = QFrame()
+        pane.setObjectName("WorkspacePanel")
+        pane.setMinimumWidth(290)
         layout = QVBoxLayout(pane)
-        layout.setContentsMargins(2, 0, 0, 0)
+        layout.setContentsMargins(20, 18, 20, 18)
         layout.setSpacing(0)
+        title = QLabel("Параметры")
+        title.setObjectName("SectionTitle")
+        layout.addWidget(title)
+        layout.addSpacing(14)
 
         label = QLabel("Формат")
         label.setObjectName("FieldLabel")
@@ -285,7 +308,7 @@ class MainWindow(QMainWindow):
         self.mode_selector = ModeSelector()
         self.mode_selector.modeChanged.connect(self._on_mode_changed)
         layout.addWidget(self.mode_selector)
-        layout.addSpacing(16)
+        layout.addSpacing(12)
 
         self.quality_label = QLabel("Качество видео")
         self.quality_label.setObjectName("FieldLabel")
@@ -293,13 +316,13 @@ class MainWindow(QMainWindow):
         layout.addSpacing(7)
 
         self.quality_combo = ChevronComboBox()
-        self.quality_combo.addItem("Сначала проанализируйте ссылку", None)
+        self.quality_combo.addItem("Доступно после анализа", None)
         self.quality_combo.setEnabled(False)
         self.quality_combo.currentIndexChanged.connect(self._quality_changed)
         layout.addWidget(self.quality_combo)
-        layout.addSpacing(16)
+        layout.addSpacing(12)
 
-        save_label = QLabel("Сохранение")
+        save_label = QLabel("Папка загрузок")
         save_label.setObjectName("FieldLabel")
         layout.addWidget(save_label)
         layout.addSpacing(6)
@@ -315,7 +338,7 @@ class MainWindow(QMainWindow):
         save_row.addWidget(folder_button)
         layout.addLayout(save_row)
 
-        layout.addSpacing(16)
+        layout.addSpacing(12)
         divider = QFrame()
         divider.setObjectName("SettingsDivider")
         divider.setFixedHeight(1)
@@ -326,18 +349,16 @@ class MainWindow(QMainWindow):
         self.state_stack.addWidget(self._build_ready_state())
         self.state_stack.addWidget(self._build_progress_state())
         self.state_stack.addWidget(self._build_success_state())
-        self._set_state_page(0)
         self.state_stack.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        self.state_stack.setFixedHeight(66)
+        layout.addStretch()
+        self.state_stack.hide()
         layout.addWidget(self.state_stack)
-        layout.addSpacing(10)
 
         self.download_button = GlowButton("Скачать", glow=True)
         self.download_button.setObjectName("Primary")
         self.download_button.setEnabled(False)
         self.download_button.clicked.connect(self.start_download)
         layout.addWidget(self.download_button)
-        layout.addStretch()
         return pane
 
     def _build_ready_state(self) -> QWidget:
@@ -353,6 +374,7 @@ class MainWindow(QMainWindow):
         self.ready_hint.setWordWrap(True)
         layout.addWidget(self.ready_title)
         layout.addWidget(self.ready_hint)
+        layout.addSpacing(6)
         return page
 
     def _build_progress_state(self) -> QWidget:
@@ -363,7 +385,7 @@ class MainWindow(QMainWindow):
         layout.setSpacing(7)
 
         header = QHBoxLayout()
-        self.status_label = QLabel("Подготавливаем загрузку")
+        self.status_label = ElideLabel("Подготавливаем загрузку")
         self.status_label.setObjectName("Strong")
         header.addWidget(self.status_label, 1)
         self.percent_label = QLabel("0%")
@@ -397,20 +419,22 @@ class MainWindow(QMainWindow):
         page = QFrame()
         page.setObjectName("SuccessState")
         layout = QVBoxLayout(page)
-        layout.setContentsMargins(12, 10, 12, 10)
-        layout.setSpacing(5)
+        layout.setContentsMargins(10, 8, 10, 6)
+        layout.setSpacing(4)
 
         title = QLabel("✓  Загружено")
         title.setObjectName("SuccessText")
-        layout.addWidget(title)
+        header = QHBoxLayout()
+        header.addWidget(title)
+        header.addStretch()
+        self.success_meta = QLabel()
+        self.success_meta.setObjectName("Muted")
+        header.addWidget(self.success_meta)
+        layout.addLayout(header)
 
-        self.success_filename = ElideLabel("")
+        self.success_filename = ElideLabel()
         self.success_filename.setObjectName("Strong")
         layout.addWidget(self.success_filename)
-
-        self.success_meta = QLabel("")
-        self.success_meta.setObjectName("Muted")
-        layout.addWidget(self.success_meta)
 
         actions = QHBoxLayout()
         actions.setSpacing(4)
@@ -418,7 +442,7 @@ class MainWindow(QMainWindow):
         self.open_file_button.setObjectName("GhostButton")
         self.open_file_button.clicked.connect(self.open_downloaded_file)
         actions.addWidget(self.open_file_button)
-        self.open_folder_button = QPushButton("Показать в папке")
+        self.open_folder_button = QPushButton("В папку")
         self.open_folder_button.setObjectName("GhostButton")
         self.open_folder_button.clicked.connect(self.open_download_folder)
         actions.addWidget(self.open_folder_button)
@@ -428,9 +452,10 @@ class MainWindow(QMainWindow):
 
     def _set_state_page(self, index: int) -> None:
         """Keep the action column dense instead of reserving empty height."""
-        heights = {0: 66, 1: 112, 2: 118}
+        heights = {0: 60, 1: 104, 2: 98}
         self.state_stack.setCurrentIndex(index)
-        self.state_stack.setFixedHeight(heights.get(index, 66))
+        self.state_stack.setFixedHeight(heights[index])
+        self.state_stack.show()
 
     # ------------------------------------------------------------- settings
 
@@ -451,6 +476,8 @@ class MainWindow(QMainWindow):
         paste_analyze.activated.connect(self._paste_and_analyze)
 
     def _focus_url(self) -> None:
+        if not self.url_input.isEnabled():
+            return
         self.url_input.setFocus()
         self.url_input.selectAll()
 
@@ -471,11 +498,11 @@ class MainWindow(QMainWindow):
         self.setStyleSheet(stylesheet(resolve_theme(self.theme_mode)))
 
     def _load_logo(self) -> None:
-        path = resource_path("app", "assets", "insight_app_icon.png")
+        path = resource_path("app", "assets", "cforma_mark.png")
         if path.exists():
             pix = QPixmap(str(path))
             if not pix.isNull():
-                self.logo.setPixmap(pix.scaled(30, 30, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+                self.logo.setPixmap(pix.scaled(38, 38, Qt.KeepAspectRatio, Qt.SmoothTransformation))
 
     def _show_settings(self) -> None:
         dialog = SettingsDialog(self.theme_mode, self.output_dir, self.auto_updates, self)
@@ -483,7 +510,6 @@ class MainWindow(QMainWindow):
         dialog.outputDirectoryChanged.connect(self._set_output_dir)
         dialog.autoUpdatesChanged.connect(self._set_auto_updates)
         dialog.checkUpdatesRequested.connect(self._manual_update_check)
-        dialog.setStyleSheet(self.styleSheet())
         dialog.exec()
 
     def _set_output_dir(self, path: str) -> None:
@@ -505,7 +531,7 @@ class MainWindow(QMainWindow):
         QTimer.singleShot(2200, self._bootstrap_media_runtime)
 
     def _bootstrap_media_runtime(self) -> None:
-        if find_ffmpeg_dir() is not None:
+        if self._closing or find_ffmpeg_dir() is not None:
             return
         if self.runtime_bootstrap_worker and self.runtime_bootstrap_worker.isRunning():
             return
@@ -548,7 +574,7 @@ class MainWindow(QMainWindow):
         self._check_for_updates(show_up_to_date=True)
 
     def _check_for_updates(self, show_up_to_date: bool = False) -> None:
-        if self.update_check_worker and self.update_check_worker.isRunning():
+        if self._closing or (self.update_check_worker and self.update_check_worker.isRunning()):
             return
         worker = UpdateCheckWorker(self)
         worker.found.connect(self._update_found)
@@ -567,7 +593,7 @@ class MainWindow(QMainWindow):
     def _update_up_to_date(self, show_message: bool = False) -> None:
         self.settings.setValue("last_update_check", time.time())
         if show_message:
-            self.toast.show_message("У вас последняя версия Insight Downloader")
+            self.toast.show_message("У вас последняя версия CFORMA")
 
     def _update_check_failed(self, message: str) -> None:
         self.toast.show_message("Не удалось проверить обновления")
@@ -577,11 +603,11 @@ class MainWindow(QMainWindow):
         if not QSystemTrayIcon.isSystemTrayAvailable():
             return
         tray = QSystemTrayIcon(self.windowIcon(), self)
-        tray.setToolTip("Insight Downloader")
+        tray.setToolTip("CFORMA")
         tray.show()
         tray.showMessage(
             "Доступно обновление",
-            f"Insight Downloader {info.version} готов к установке.",
+            f"CFORMA {info.version} готов к установке.",
             QSystemTrayIcon.MessageIcon.Information,
             6500,
         )
@@ -628,7 +654,9 @@ class MainWindow(QMainWindow):
             if self.update_info is None:
                 return
             launch_self_update(zip_path, self.update_info.version)
-            QApplication.quit()
+            if self.update_dialog:
+                self.update_dialog.accept()
+            self.close()
         except Exception as exc:
             self._update_download_failed(str(exc))
 
@@ -638,17 +666,35 @@ class MainWindow(QMainWindow):
 
     # -------------------------------------------------------------- input
 
+    def _source_edited(self) -> None:
+        if not self.media and not self.state_stack.isVisible():
+            return
+        self.media = None
+        self.thumbnail_worker = None
+        self._pending_download_after_runtime = False
+        self.preview.clear_source()
+        self.media_stack.setCurrentIndex(0)
+        self._refresh_quality_for_mode()
+        self.state_stack.hide()
+        self.download_button.setEnabled(False)
+        self.analyze_button.setText("Анализировать")
+        self._set_primary_step("analyze")
+
     def paste_clipboard(self) -> None:
+        if not self.url_input.isEnabled():
+            return
         text = QApplication.clipboard().text().strip()
         if text:
             self.url_input.setText(text)
             self.url_input.setFocus()
 
     def dragEnterEvent(self, event) -> None:
-        if event.mimeData().hasText():
+        if self.url_input.isEnabled() and event.mimeData().hasText():
             event.acceptProposedAction()
 
     def dropEvent(self, event) -> None:
+        if not self.url_input.isEnabled():
+            return
         text = event.mimeData().text().strip()
         if text:
             self.url_input.setText(text)
@@ -658,6 +704,8 @@ class MainWindow(QMainWindow):
     # -------------------------------------------------------------- analyze
 
     def analyze_url(self) -> None:
+        if not self.url_input.isEnabled():
+            return
         url = self.url_input.text().strip()
         if not url:
             self._show_error("Нужна ссылка", "Вставьте ссылку на видео и повторите попытку.")
@@ -666,6 +714,8 @@ class MainWindow(QMainWindow):
             return
 
         self.media = None
+        self.thumbnail_worker = None
+        self._pending_download_after_runtime = False
         self._set_primary_step("analyze")
         self.media_stack.setCurrentIndex(0)
         self.download_button.setEnabled(False)
@@ -679,6 +729,7 @@ class MainWindow(QMainWindow):
         self.analyze_button.setEnabled(False)
         self.analyze_button.setText("Анализируем…")
         self.url_input.setEnabled(False)
+        self.paste_button.setEnabled(False)
 
         worker = ExtractWorker(url, parent=self)
         worker.succeeded.connect(self._on_extract_success)
@@ -691,6 +742,7 @@ class MainWindow(QMainWindow):
         self.media = media
         self.media_stack.setCurrentIndex(1)
         self.video_title.setText(media.title)
+        self.video_title.setToolTip(media.title)
         compact_meta = [media.extractor, format_duration(media.duration)]
         if media.uploader and media.uploader.strip() and media.uploader.strip().lower() != media.title.strip().lower():
             compact_meta.append(media.uploader.strip())
@@ -705,10 +757,11 @@ class MainWindow(QMainWindow):
 
         self.preview.clear_source()
         self.preview.setText("Загрузка превью…")
-        if media.thumbnail:
+        if media.thumbnail and not self._closing:
             thumb = ThumbnailWorker(media.thumbnail, self)
             thumb.succeeded.connect(self._set_thumbnail)
-            thumb.failed.connect(lambda: self.preview.setText("Превью недоступно"))
+            thumb.failed.connect(self._on_thumbnail_failed)
+            thumb.finished.connect(thumb.deleteLater)
             self.thumbnail_worker = thumb
             thumb.start()
         else:
@@ -723,12 +776,19 @@ class MainWindow(QMainWindow):
         self.analyze_button.setEnabled(True)
         self.analyze_button.setText("Обновить" if self.media else "Анализировать")
         self.url_input.setEnabled(True)
+        self.paste_button.setEnabled(True)
         if self.media:
             self._set_primary_step("download")
         else:
             self._set_primary_step("analyze")
 
+    def _on_thumbnail_failed(self) -> None:
+        if self.sender() is self.thumbnail_worker:
+            self.preview.setText("Превью недоступно")
+
     def _set_thumbnail(self, data: bytes) -> None:
+        if self.sender() is not self.thumbnail_worker:
+            return
         pixmap = QPixmap()
         if not pixmap.loadFromData(data):
             self.preview.setText("Превью недоступно")
@@ -742,7 +802,7 @@ class MainWindow(QMainWindow):
 
         if not self.media:
             self.quality_label.setText("Качество видео" if mode == "video" else "Качество аудио")
-            self.quality_combo.addItem("Сначала проанализируйте ссылку", None)
+            self.quality_combo.addItem("Доступно после анализа", None)
             self.quality_combo.setEnabled(False)
             return
 
@@ -809,7 +869,7 @@ class MainWindow(QMainWindow):
 
     def start_download(self) -> None:
         if not self.media:
-            self._show_error("Сначала проанализируйте ссылку", "Нажмите «Анализировать», чтобы Insight получил доступные форматы и качество.")
+            self._show_error("Сначала проанализируйте ссылку", "Нажмите «Анализировать», чтобы получить доступные форматы и качество.")
             return
         if self.download_worker and self.download_worker.isRunning():
             return
@@ -841,7 +901,7 @@ class MainWindow(QMainWindow):
             QTimer.singleShot(120, self._begin_download)
 
     def _begin_download(self) -> None:
-        if not self.media:
+        if not self.media or self._closing or (self.download_worker and self.download_worker.isRunning()):
             return
 
         mode = self.mode_selector.mode()
@@ -853,7 +913,10 @@ class MainWindow(QMainWindow):
         self.download_button.setEnabled(False)
         self.analyze_button.setEnabled(False)
         self.url_input.setEnabled(False)
+        self.paste_button.setEnabled(False)
         self.cancel_button.setEnabled(True)
+        self.mode_selector.setEnabled(False)
+        self.quality_combo.setEnabled(False)
 
         self.progress.setRange(0, 100)
         self.progress.setValue(0)
@@ -935,7 +998,10 @@ class MainWindow(QMainWindow):
         self.download_button.setEnabled(self.media is not None)
         self.analyze_button.setEnabled(True)
         self.url_input.setEnabled(True)
+        self.paste_button.setEnabled(True)
         self.cancel_button.setEnabled(True)
+        self.mode_selector.setEnabled(True)
+        self.quality_combo.setEnabled(self.media is not None)
 
     def cancel_download(self) -> None:
         if self.download_worker and self.download_worker.isRunning():
@@ -958,12 +1024,28 @@ class MainWindow(QMainWindow):
     # -------------------------------------------------------------- helpers
 
     def _show_error(self, title: str, message: str) -> None:
-        self.bottom_sheet.show_error(title, message)
+        if not self._closing:
+            self.bottom_sheet.show_error(title, message)
 
     @staticmethod
     def _short_error(message: str) -> str:
         first = message.strip().split("\n\n", 1)[0].strip()
         return first if len(first) <= 360 else first[:357] + "…"
+
+    def closeEvent(self, event) -> None:
+        # Keep network and FFmpeg threads alive until their files are closed.
+        if any(worker.isRunning() for worker in self.findChildren(QThread)):
+            event.ignore()
+            if not self._closing:
+                self._closing = True
+                self.cancel_download()
+                self._pending_download_after_runtime = False
+                self.centralWidget().setEnabled(False)
+                self.toast.show_message("Завершаем операции перед выходом…", 60000)
+                self._close_timer.start()
+            return
+        self._close_timer.stop()
+        super().closeEvent(event)
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
@@ -972,10 +1054,8 @@ class MainWindow(QMainWindow):
         if hasattr(self, "bottom_sheet") and self.bottom_sheet.isVisible():
             self.bottom_sheet.setGeometry(self.centralWidget().rect())
 
-    @staticmethod
-    def _setting_bool(key: str, default: bool) -> bool:
-        settings = QSettings("Insight Development", "Insight Downloader")
-        value = settings.value(key, default)
+    def _setting_bool(self, key: str, default: bool) -> bool:
+        value = self.settings.value(key, default)
         if isinstance(value, bool):
             return value
         return str(value).strip().lower() in {"1", "true", "yes", "on"}

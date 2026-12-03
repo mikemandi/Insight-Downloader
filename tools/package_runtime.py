@@ -24,7 +24,7 @@ def main() -> int:
     if not ffmpeg.is_file() or not ffprobe.is_file():
         raise SystemExit("bin/ffmpeg.exe and bin/ffprobe.exe are required for a production release")
 
-    archive = release / "InsightMediaRuntime.7z"
+    archive = release / "CFORMAMediaRuntime.7z"
     if archive.exists():
         archive.unlink()
 
@@ -33,8 +33,8 @@ def main() -> int:
         z.write(ffprobe, arcname="ffprobe.exe")
 
     digest = sha256(archive)
-    (release / "InsightMediaRuntime.7z.sha256").write_text(
-        f"{digest}  InsightMediaRuntime.7z\n", encoding="ascii"
+    (release / "CFORMAMediaRuntime.7z.sha256").write_text(
+        f"{digest}  CFORMAMediaRuntime.7z\n", encoding="ascii"
     )
     print(f"Created {archive} ({archive.stat().st_size / 1024 / 1024:.1f} MB)")
     return 0

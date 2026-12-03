@@ -21,12 +21,12 @@ if (-not (Get-Command gh -ErrorAction SilentlyContinue)) {
 }
 
 $Assets = @(
-    "release\InsightDownloader-update.zip",
-    "release\InsightDownloader-update.zip.sha256",
-    "release\InsightMediaRuntime.7z",
-    "release\InsightMediaRuntime.7z.sha256"
+    "release\CFORMA-update.zip",
+    "release\CFORMA-update.zip.sha256",
+    "release\CFORMAMediaRuntime.7z",
+    "release\CFORMAMediaRuntime.7z.sha256"
 )
-$Setup = "release\InsightDownloaderSetup-v$Version.exe"
+$Setup = "release\CFORMASetup-v$Version.exe"
 if (Test-Path $Setup) { $Assets += $Setup }
 
 foreach ($Asset in $Assets) {
@@ -38,6 +38,6 @@ if (Test-Path "CHANGELOG.md") {
     $NotesArgs = @("--notes-file", "CHANGELOG.md")
 }
 
-& gh release create $Tag @Assets --repo $Repository --title "Insight Downloader $Tag" @NotesArgs
+& gh release create $Tag @Assets --repo $Repository --title "CFORMA $Tag" @NotesArgs
 if ($LASTEXITCODE -ne 0) { throw "GitHub release publish failed." }
 Write-Host "Release $Tag published." -ForegroundColor Green

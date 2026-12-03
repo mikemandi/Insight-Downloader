@@ -2,14 +2,17 @@ from __future__ import annotations
 
 import os
 import subprocess
+import tempfile
 import threading
 import time
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import QThread, Signal
 from yt_dlp import YoutubeDL
 
+from app.core.network import MediaYoutubeDL
 from app.core.runtime import find_ffmpeg_dir
 from app.core.yt_options import common_options, friendly_error
 
@@ -42,6 +45,7 @@ class DownloadWorker(QThread):
         self.height = height
         self.audio_quality = audio_quality or "best"
         self._cancel_event = threading.Event()
+        self._last_progress = 0.0
         self._process: subprocess.Popen[str] | None = None
 
     def cancel(self) -> None:
@@ -71,23 +75,30 @@ class DownloadWorker(QThread):
                 }
             )
 
-            if self.mode in {"mp3", "wav"}:
-                options["format"] = "bestaudio/best"
-            else:
-                options.update(self._video_options())
+            audio = self.mode in {"mp3", "wav"}
+            with ExitStack() as stack:
+                if audio:
+                    # Keep intermediates away from videos already saved in the destination.
+                    staging_dir = stack.enter_context(tempfile.TemporaryDirectory(
+                        prefix=".cforma-", dir=self.output_dir
+                    ))
+                    options["outtmpl"] = str(Path(staging_dir) / "%(title).180B [%(id)s].%(ext)s")
+                    options["format"] = "bestaudio/best"
+                else:
+                    options.update(self._video_options())
 
-            self.status.emit("Подготавливаем загрузку…")
-            with YoutubeDL(options) as ydl:
-                info = ydl.extract_info(self.url, download=True)
-                source_path = self._resolve_downloaded_source(ydl, info)
+                self.status.emit("Подготавливаем загрузку…")
+                with MediaYoutubeDL(options) as ydl:
+                    info = ydl.extract_info(self.url, download=True)
+                    source_path = self._resolve_downloaded_source(ydl, info)
 
-            if self._cancel_event.is_set():
-                raise DownloadCancelled()
+                if self._cancel_event.is_set():
+                    raise DownloadCancelled()
 
-            if self.mode in {"mp3", "wav"}:
-                final_path = self._convert_audio(source_path, ffmpeg_dir)
-            else:
-                final_path = self._resolve_video_path(source_path)
+                if audio:
+                    final_path = self._convert_audio(source_path, ffmpeg_dir)
+                else:
+                    final_path = self._resolve_video_path(source_path)
 
             if self._cancel_event.is_set():
                 raise DownloadCancelled()
@@ -128,16 +139,11 @@ class DownloadWorker(QThread):
         if not ffmpeg.exists():
             raise RuntimeError("FFmpeg не найден.")
 
-        target = source.with_suffix(f".{self.mode}")
-        same_path = source.resolve() == target.resolve()
-        encode_target = (
-            source.with_name(f"{source.stem}.insight.{self.mode}")
-            if same_path
-            else target
-        )
+        target = self.output_dir / source.with_suffix(f".{self.mode}").name
+        encode_target = source.with_name(f".cforma-encoded.{self.mode}")
         self.status.emit("Конвертируем аудио…")
 
-        command = [str(ffmpeg), "-y", "-i", str(source), "-vn"]
+        command = [str(ffmpeg), "-nostdin", "-loglevel", "error", "-y", "-i", str(source), "-vn"]
 
         if self.mode == "mp3":
             bitrate = self.audio_quality if self.audio_quality in {"320", "256", "192", "128"} else "320"
@@ -156,7 +162,7 @@ class DownloadWorker(QThread):
         creationflags = subprocess.CREATE_NO_WINDOW if os.name == "nt" and hasattr(subprocess, "CREATE_NO_WINDOW") else 0
         self._process = subprocess.Popen(
             command,
-            stdout=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
             text=True,
             encoding="utf-8",
@@ -164,37 +170,22 @@ class DownloadWorker(QThread):
             creationflags=creationflags,
         )
 
-        while self._process.poll() is None:
+        try:
             if self._cancel_event.is_set():
-                try:
-                    self._process.terminate()
-                except Exception:
-                    pass
-                raise DownloadCancelled()
-            time.sleep(0.08)
-
-        stdout, stderr = self._process.communicate()
-        return_code = self._process.returncode
-        self._process = None
-
+                self.cancel()
+            _, stderr = self._process.communicate()
+            return_code = self._process.returncode
+        finally:
+            self._process = None
+        if self._cancel_event.is_set():
+            raise DownloadCancelled()
         if return_code != 0 or not encode_target.exists():
-            detail = (stderr or stdout or "FFmpeg завершился с ошибкой.").strip()
+            detail = (stderr or "FFmpeg завершился с ошибкой.").strip()
             if len(detail) > 1200:
                 detail = detail[-1200:]
             raise RuntimeError(detail)
 
-        if same_path:
-            try:
-                source.unlink()
-            except OSError:
-                pass
-            encode_target.replace(target)
-        elif source.exists():
-            try:
-                source.unlink()
-            except OSError:
-                pass
-
+        encode_target.replace(target)
         return target
 
     def _progress_hook(self, data: dict[str, Any]) -> None:
@@ -202,6 +193,10 @@ class DownloadWorker(QThread):
             raise DownloadCancelled()
 
         if data.get("status") == "downloading":
+            now = time.monotonic()
+            if now - self._last_progress < 0.1:
+                return
+            self._last_progress = now
             self.progress.emit(
                 {
                     "downloaded": data.get("downloaded_bytes"),

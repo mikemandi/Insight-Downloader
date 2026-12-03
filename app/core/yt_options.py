@@ -54,9 +54,15 @@ def friendly_error(message: str) -> str:
     msg = message or "Неизвестная ошибка."
     low = msg.lower()
 
+    if any(detail in low for detail in ("getaddrinfo failed", "failed to resolve", "name resolution")):
+        return (
+            "Не удалось определить IP-адрес сервера. Проверьте подключение и настройки DNS "
+            "в Windows, затем повторите попытку. Если используете прокси, проверьте его адрес."
+        )
+
     if "sign in to confirm" in low and "not a bot" in low:
         return (
-            "YouTube отклонил запрос как автоматический. Insight использует PO Token provider, "
+            "YouTube отклонил запрос как автоматический. CFORMA использует PO Token provider, "
             "но YouTube иногда дополнительно ограничивает конкретные IP. Попробуйте ещё раз немного позже "
             "или смените сеть.\n\n"
             f"Техническая ошибка:\n{msg}"
@@ -78,7 +84,7 @@ def friendly_error(message: str) -> str:
 
     if "ffmpeg" in low or "ffprobe" in low:
         return (
-            "Медиадвижок FFmpeg ещё не установлен. Insight устанавливает его автоматически при первом запуске "
+            "Медиадвижок FFmpeg ещё не установлен. CFORMA устанавливает его автоматически при первом запуске "
             "и повторно использует в следующих версиях.\n\n"
             f"Техническая ошибка:\n{msg}"
         )

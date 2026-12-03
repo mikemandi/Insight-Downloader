@@ -7,7 +7,24 @@ import sys
 from pathlib import Path
 from urllib.parse import urlparse
 
-from PySide6.QtCore import QStandardPaths
+from PySide6.QtCore import QSettings, QStandardPaths
+
+from app.config import APP_NAME, PUBLISHER
+
+_LEGACY_APP_NAME = "Insight Downloader"
+
+
+def app_settings() -> QSettings:
+    settings = QSettings(PUBLISHER, APP_NAME)
+    if not settings.contains("legacy_preferences_imported"):
+        previous = QSettings(PUBLISHER, _LEGACY_APP_NAME)
+        previous.setFallbacksEnabled(False)
+        for key in previous.allKeys():
+            if not settings.contains(key):
+                settings.setValue(key, previous.value(key))
+        settings.setValue("legacy_preferences_imported", True)
+        settings.sync()
+    return settings
 
 
 def app_base_dir() -> Path:
@@ -27,7 +44,7 @@ def app_data_dir() -> Path:
     if location:
         path = Path(location)
     else:
-        path = Path.home() / "AppData" / "Local" / "Insight Downloader"
+        path = Path.home() / "AppData" / "Local" / APP_NAME
     path.mkdir(parents=True, exist_ok=True)
     return path
 
@@ -40,10 +57,13 @@ def media_runtime_dir() -> Path:
 
 def _runtime_candidates(name: str) -> list[Path]:
     filename = f"{name}.exe" if os.name == "nt" else name
-    return [
-        media_runtime_dir() / filename,
-        app_base_dir() / "bin" / filename,
-    ]
+    candidates = [media_runtime_dir() / filename, app_base_dir() / "bin" / filename]
+    if os.name == "nt" and name in {"ffmpeg", "ffprobe"}:
+        # Reuse the previous app's already-installed media runtime on upgrade.
+        previous = app_data_dir().parent / _LEGACY_APP_NAME / "runtime" / "media"
+        if all((previous / tool).is_file() for tool in ("ffmpeg.exe", "ffprobe.exe")):
+            candidates.append(previous / filename)
+    return candidates
 
 
 def find_executable(name: str) -> Path | None:

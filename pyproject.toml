@@ -1,7 +1,7 @@
 [project]
-name = "insight-downloader"
-version = "0.7.3"
-description = "Modern desktop media downloader powered by yt-dlp"
+name = "cforma"
+version = "0.8.0"
+description = "CFORMA Media Toolkit by Insight"
 requires-python = ">=3.11"
 dependencies = [
     "PySide6-Essentials>=6.8,<7",

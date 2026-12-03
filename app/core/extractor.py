@@ -1,13 +1,13 @@
 from __future__ import annotations
 
-import urllib.request
 from typing import Any
 
 from PySide6.QtCore import QThread, Signal
-from yt_dlp import YoutubeDL
+from yt_dlp.networking import Request
 
 from app.core.formatting import human_bytes
 from app.core.media import MediaInfo, VideoFormat
+from app.core.network import MediaYoutubeDL
 from app.core.yt_options import common_options, friendly_error
 
 
@@ -24,7 +24,7 @@ class ExtractWorker(QThread):
             options: dict[str, Any] = common_options(self.url)
             options.update({'skip_download': True})
 
-            with YoutubeDL(options) as ydl:
+            with MediaYoutubeDL(options) as ydl:
                 info = ydl.extract_info(self.url, download=False)
 
             if info.get('_type') == 'playlist':
@@ -90,11 +90,8 @@ class ThumbnailWorker(QThread):
 
     def run(self) -> None:
         try:
-            request = urllib.request.Request(
-                self.url,
-                headers={'User-Agent': 'Mozilla/5.0 InsightDownloader/4.0'},
-            )
-            with urllib.request.urlopen(request, timeout=15) as response:
+            request = Request(self.url)
+            with MediaYoutubeDL({'quiet': True, 'socket_timeout': 15}) as ydl, ydl.urlopen(request) as response:
                 data = response.read(8 * 1024 * 1024)
             self.succeeded.emit(data)
         except Exception:

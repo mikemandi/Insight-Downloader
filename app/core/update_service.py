@@ -35,7 +35,7 @@ def configured_repository() -> str:
     external = app_base_dir() / "update_config.json"
     if external.is_file():
         try:
-            payload = json.loads(external.read_text(encoding="utf-8"))
+            payload = json.loads(external.read_text(encoding="utf-8-sig"))
             value = str(payload.get("repository") or "").strip()
             if value:
                 return value
@@ -64,7 +64,7 @@ def fetch_latest_update() -> UpdateInfo | None:
         headers={
             "Accept": "application/vnd.github+json",
             "X-GitHub-Api-Version": GITHUB_API_VERSION,
-            "User-Agent": f"InsightDownloader/{__version__}",
+            "User-Agent": f"CFORMA/{__version__}",
         },
     )
 
@@ -110,7 +110,7 @@ def fetch_latest_update() -> UpdateInfo | None:
             try:
                 checksum_request = urllib.request.Request(
                     str(checksum_asset["browser_download_url"]),
-                    headers={"User-Agent": f"InsightDownloader/{__version__}"},
+                    headers={"User-Agent": f"CFORMA/{__version__}"},
                 )
                 with urllib.request.urlopen(checksum_request, timeout=10) as checksum_response:
                     checksum_text = checksum_response.read(4096).decode("ascii", errors="ignore").strip()
@@ -171,14 +171,14 @@ class UpdateDownloadWorker(QThread):
             if not self.info.download_url:
                 raise UpdateError("У релиза отсутствует URL файла обновления.")
 
-            update_dir = Path(tempfile.gettempdir()) / "InsightDownloader" / "updates"
+            update_dir = Path(tempfile.gettempdir()) / "CFORMA" / "updates"
             update_dir.mkdir(parents=True, exist_ok=True)
-            target = update_dir / f"InsightDownloader-{self.info.version}.zip"
+            target = update_dir / f"CFORMA-{self.info.version}.zip"
             temp_target = target.with_suffix(".zip.part")
 
             request = urllib.request.Request(
                 self.info.download_url,
-                headers={"User-Agent": f"InsightDownloader/{__version__}"},
+                headers={"User-Agent": f"CFORMA/{__version__}"},
             )
 
             self.status.emit("Скачиваем обновление…")

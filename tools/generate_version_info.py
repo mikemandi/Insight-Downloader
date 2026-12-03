@@ -36,12 +36,12 @@ VSVersionInfo(
         u'040904B0',
         [
           StringStruct(u'CompanyName', u'Insight Development'),
-          StringStruct(u'FileDescription', u'Insight Downloader'),
+          StringStruct(u'FileDescription', u'CFORMA'),
           StringStruct(u'FileVersion', u'{version}'),
-          StringStruct(u'InternalName', u'Insight Downloader'),
+          StringStruct(u'InternalName', u'CFORMA'),
           StringStruct(u'LegalCopyright', u'Copyright © 2026 Insight Development'),
-          StringStruct(u'OriginalFilename', u'Insight Downloader.exe'),
-          StringStruct(u'ProductName', u'Insight Downloader'),
+          StringStruct(u'OriginalFilename', u'CFORMA.exe'),
+          StringStruct(u'ProductName', u'CFORMA'),
           StringStruct(u'ProductVersion', u'{version}')
         ]
       )

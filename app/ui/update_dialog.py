@@ -31,7 +31,7 @@ class UpdateDialog(QDialog):
         layout.setContentsMargins(22, 20, 22, 20)
         layout.setSpacing(14)
 
-        title = QLabel(f"Доступен Insight Downloader {info.version}")
+        title = QLabel(f"Доступен CFORMA {info.version}")
         title.setObjectName("DialogTitle")
         layout.addWidget(title)
 

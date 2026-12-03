@@ -13,7 +13,7 @@ if (Test-Path $Target) {
 $Headers = @{
     "Accept" = "application/vnd.github+json"
     "X-GitHub-Api-Version" = "2026-03-10"
-    "User-Agent" = "InsightDownloader-build"
+    "User-Agent" = "CFORMA-build"
 }
 $Release = Invoke-RestMethod -Headers $Headers -Uri "https://api.github.com/repos/quickjs-ng/quickjs/releases/latest"
 $Asset = $Release.assets | Where-Object { $_.name -eq "qjs-windows-x86_64.exe" } | Select-Object -First 1
@@ -22,7 +22,7 @@ if (-not $Asset) {
 }
 
 $Temp = "$Target.download"
-Invoke-WebRequest -Headers @{"User-Agent"="InsightDownloader-build"} -Uri $Asset.browser_download_url -OutFile $Temp
+Invoke-WebRequest -Headers @{"User-Agent"="CFORMA-build"} -Uri $Asset.browser_download_url -OutFile $Temp
 
 $Digest = [string]$Asset.digest
 if ($Digest.StartsWith("sha256:")) {

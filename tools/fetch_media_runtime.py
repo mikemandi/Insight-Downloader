@@ -11,9 +11,7 @@ from pathlib import Path
 import py7zr
 
 from app import __version__
-from app.config import GITHUB_API_VERSION, UPDATE_REPOSITORY
-
-ASSET_NAME = "InsightMediaRuntime.7z"
+from app.config import GITHUB_API_VERSION, RUNTIME_ASSET_NAME, UPDATE_REPOSITORY, media_runtime_asset
 
 
 def sha256(path: Path) -> str:
@@ -49,15 +47,15 @@ def main() -> int:
         headers={
             "Accept": "application/vnd.github+json",
             "X-GitHub-Api-Version": GITHUB_API_VERSION,
-            "User-Agent": f"InsightDownloaderBuild/{__version__}",
+            "User-Agent": f"CFORMABuild/{__version__}",
         },
     )
     with urllib.request.urlopen(request, timeout=20) as response:
         payload = json.load(response)
 
-    asset = next((a for a in payload.get("assets") or [] if a.get("name") == ASSET_NAME), None)
+    asset = media_runtime_asset(payload.get("assets") or [])
     if not asset:
-        raise SystemExit(f"Latest GitHub Release does not contain {ASSET_NAME}")
+        raise SystemExit(f"Latest GitHub Release does not contain {RUNTIME_ASSET_NAME}")
 
     url = str(asset.get("browser_download_url") or "")
     if not url:
@@ -66,11 +64,11 @@ def main() -> int:
     digest = str(asset.get("digest") or "")
     expected_sha = digest.split(":", 1)[1] if digest.startswith("sha256:") else None
 
-    work = Path(tempfile.mkdtemp(prefix="insight-build-runtime-"))
+    work = Path(tempfile.mkdtemp(prefix="cforma-build-runtime-"))
     try:
-        archive = work / ASSET_NAME
-        print(f"Downloading {ASSET_NAME} from {payload.get('tag_name') or 'latest'}...")
-        req = urllib.request.Request(url, headers={"User-Agent": f"InsightDownloaderBuild/{__version__}"})
+        archive = work / RUNTIME_ASSET_NAME
+        print(f"Downloading {RUNTIME_ASSET_NAME} from {payload.get('tag_name') or 'latest'}...")
+        req = urllib.request.Request(url, headers={"User-Agent": f"CFORMABuild/{__version__}"})
         with urllib.request.urlopen(req, timeout=60) as response, archive.open("wb") as output:
             shutil.copyfileobj(response, output, length=1024 * 1024)
 
