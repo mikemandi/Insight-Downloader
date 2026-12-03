@@ -182,15 +182,21 @@ def run_transfer(channel: Connection, directory: str, ffmpeg_dir: Path, url: str
         else:
             channel.send(("status", "Выбираем поток из предпросмотра…" if analyzed else "Получаем доступные потоки…"))
         audio = mode in {"mp3", "wav"}
+        youtube = is_youtube_url(url)
+        if youtube:
+            # Retain resolution, frame rate, dynamic range and audio fidelity before
+            # choosing a direct media file over an equivalent segmented stream.
+            options["format_sort"] = ["res", "fps", "hdr:12", "lang", "channels", "abr", "proto"]
         options.update({
             "format": "bestaudio/best" if audio else _video_format(height),
             "merge_output_format": "mp4",
             "outtmpl": str(Path(directory) / "%(title).180B [%(id)s].%(ext)s"),
             "windowsfilenames": True, "ffmpeg_location": str(ffmpeg_dir),
             "noprogress": True, "socket_timeout": 12, "retries": 2, "fragment_retries": 2,
+            "skip_unavailable_fragments": False,
         })
         with TransferYoutubeDL(options, channel, auto_init=not analyzed,
-                               offer_direct_retry=is_youtube_url(url) and not direct_connection) as ydl:
+                               offer_direct_retry=youtube and not direct_connection) as ydl:
             info = None
             if analyzed:
                 try:
