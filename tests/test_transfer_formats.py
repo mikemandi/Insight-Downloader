@@ -47,6 +47,9 @@ class TransferFormatTests(unittest.TestCase):
         self.assertEqual(self.select(streams), "direct+audio-http")
         self.assertEqual(self.select(streams, mode="mp3"), "audio-http")
         self.assertEqual(self.select(streams, youtube=False), "premium+audio-hls")
+        webm = {**self.video("direct-webm", 1080), "ext": "webm"}
+        self.assertEqual(self.select([webm, streams[1]]), "direct-webm+audio-http")
+        self.assertEqual(self.select([webm, self.video("lower-mp4", 720)]), "direct-webm+audio-http")
 
     def test_quality_limit_and_higher_resolution_fps_hdr_take_priority(self):
         direct = self.video("direct", 1080)

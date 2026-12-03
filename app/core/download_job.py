@@ -134,10 +134,11 @@ class TransferYoutubeDL(MediaYoutubeDL):
             self.channel.send(("status", "Подготавливаем медиаконтейнер…"))
 
 
-def _video_format(height: int | None) -> str:
+def _video_format(height: int | None, *, youtube: bool = False) -> str:
     limit = f"[height<={height}]" if height else ""
+    preferred_container = "" if youtube else "[ext=mp4]"
     return (
-        f"bestvideo{limit}[ext=mp4]+bestaudio[ext=m4a]/"
+        f"bestvideo{limit}{preferred_container}+bestaudio[ext=m4a]/"
         f"bestvideo{limit}+bestaudio/best{limit}/best"
     )
 
@@ -186,9 +187,9 @@ def run_transfer(channel: Connection, directory: str, ffmpeg_dir: Path, url: str
         if youtube:
             # Retain resolution, frame rate, dynamic range and audio fidelity before
             # choosing a direct media file over an equivalent segmented stream.
-            options["format_sort"] = ["res", "fps", "hdr:12", "lang", "channels", "abr", "proto"]
+            options["format_sort"] = ["res", "fps", "hdr:12", "lang", "channels", "abr", "proto", "vext"]
         options.update({
-            "format": "bestaudio/best" if audio else _video_format(height),
+            "format": "bestaudio/best" if audio else _video_format(height, youtube=youtube),
             "merge_output_format": "mp4",
             "outtmpl": str(Path(directory) / "%(title).180B [%(id)s].%(ext)s"),
             "windowsfilenames": True, "ffmpeg_location": str(ffmpeg_dir),

@@ -21,6 +21,18 @@ class TransferStageTests(unittest.TestCase):
         class MediaServer(BaseHTTPRequestHandler):
             def do_GET(self):
                 requests.append(self.path)
+                if self.path == "/stream.m3u8":
+                    manifest = (b"#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXT-X-VERSION:3\n"
+                                b"#EXTINF:1,\n0.ts\n#EXTINF:1,\n1.ts\n#EXTINF:1,\n2.ts\n#EXT-X-ENDLIST\n")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/vnd.apple.mpegurl")
+                    self.send_header("Content-Length", str(len(manifest)))
+                    self.end_headers()
+                    self.wfile.write(manifest)
+                    return
+                if self.path == "/1.ts":
+                    self.send_error(404)
+                    return
                 if self.path == "http://media.invalid/restricted.mp4":
                     self.send_error(407)
                     return
@@ -90,6 +102,17 @@ class TransferStageTests(unittest.TestCase):
         self.assertIn(("status", "Обновляем ссылку на поток…"), events)
         self.assertEqual(self.requests[0], "/expired.mp4")
         self.assertIn("/fresh.mp4", self.requests)
+
+    def test_missing_middle_hls_fragment_fails_instead_of_publishing(self):
+        channel = Mock()
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {"NO_PROXY": "127.0.0.1"}), \
+                patch("os.setsid", create=True):
+            run_transfer(channel, folder, Path(folder), self.base + "/stream.m3u8", "video", None, None, None)
+            events = [call.args[0] for call in channel.send.call_args_list]
+        self.assertIn("/0.ts", self.requests)
+        self.assertIn("/1.ts", self.requests)
+        self.assertNotIn("/2.ts", self.requests)
+        self.assertEqual([kind for kind, _ in events if kind not in {"progress", "status"}], ["error"])
 
     def test_scoped_direct_retry_reextracts_on_a_direct_connection(self):
         channel = Mock()
