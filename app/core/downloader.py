@@ -12,7 +12,7 @@ from pathlib import Path
 from PySide6.QtCore import QThread, Signal
 from yt_dlp import YoutubeDL
 
-from app.core.download_job import run_transfer
+from app.core.download_job import ProxyMediaError, run_transfer
 from app.core.runtime import find_ffmpeg_dir, is_youtube_url
 
 
@@ -62,11 +62,13 @@ class DownloadWorker(QThread):
     status = Signal(str)
     succeeded = Signal(str)
     failed = Signal(str)
+    proxy_failed = Signal(str)
     cancelled = Signal()
 
     def __init__(
         self, *, url: str, output_dir: Path, mode: str, height: int | None = None,
-        audio_quality: str | None = None, media_info: dict | None = None, parent=None,
+        audio_quality: str | None = None, media_info: dict | None = None,
+        direct_connection: bool = False, parent=None,
     ) -> None:
         super().__init__(parent)
         self.url = url
@@ -75,6 +77,7 @@ class DownloadWorker(QThread):
         self.height = height
         self.audio_quality = audio_quality
         self.media_info = media_info
+        self.direct_connection = direct_connection
         self._cancel_event = threading.Event()
 
     def cancel(self) -> None:
@@ -82,22 +85,28 @@ class DownloadWorker(QThread):
 
     def run(self) -> None:
         try:
+            self.status.emit("Запускаем загрузку…")
             ffmpeg = find_ffmpeg_dir()
             if ffmpeg is None:
                 raise RuntimeError("FFmpeg не найден.")
             self.output_dir.mkdir(parents=True, exist_ok=True)
             analyzed = None
-            if self.media_info and is_youtube_url(self.url) and not self.media_info.get("is_live"):
-                analyzed = YoutubeDL.sanitize_info(self.media_info.copy(), remove_private_keys=True)
-            self.status.emit("Подготавливаем загрузку…")
+            if (not self.direct_connection and self.media_info and is_youtube_url(self.url)
+                    and not self.media_info.get("is_live")):
+                # Caption manifests can be much larger than the selected media metadata.
+                info = {k: v for k, v in self.media_info.items() if k not in {"automatic_captions", "subtitles"}}
+                analyzed = YoutubeDL.sanitize_info(info, remove_private_keys=True)
             with tempfile.TemporaryDirectory(prefix=".cforma-", dir=self.output_dir) as directory:
                 filename = self._transfer(directory, ffmpeg, analyzed)
                 if self._cancel_event.is_set():
                     raise DownloadCancelled()
+                self.status.emit("Сохраняем файл…")
                 target = _save_file(Path(directory) / filename, self.output_dir)
             self.succeeded.emit(str(target))
         except DownloadCancelled:
             self.cancelled.emit()
+        except ProxyMediaError as exc:
+            self.proxy_failed.emit(str(exc))
         except Exception as exc:
             self.failed.emit(str(exc))
 
@@ -106,7 +115,8 @@ class DownloadWorker(QThread):
         reader, writer = context.Pipe(duplex=False)
         process = context.Process(
             target=run_transfer,
-            args=(writer, directory, ffmpeg, self.url, self.mode, self.height, self.audio_quality, analyzed),
+            args=(writer, directory, ffmpeg, self.url, self.mode, self.height, self.audio_quality,
+                  analyzed, self.direct_connection),
         )
         with reader, writer:
             if self._cancel_event.is_set():
@@ -124,6 +134,8 @@ class DownloadWorker(QThread):
                         self.status.emit(value)
                     elif kind == "error":
                         raise RuntimeError(value)
+                    elif kind == "proxy_error":
+                        raise ProxyMediaError(value)
                     elif kind == "file":
                         process.join()
                         return value

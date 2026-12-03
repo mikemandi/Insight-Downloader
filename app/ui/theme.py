@@ -170,6 +170,7 @@ QLabel#SectionTitle {{ font-size: 18px; font-weight: 725; color: {t.text}; }}
 QLabel#MediaTitle {{ font-size: 19px; font-weight: 725; color: {t.text}; }}
 QLabel#Strong {{ font-size: 13px; font-weight: 600; color: {t.text}; }}
 QLabel#Muted {{ color: {t.muted}; }}
+QWidget#ActivitySpinner {{ color: {t.accent}; }}
 QLabel#Soft {{ color: {t.text_soft}; }}
 QLabel#Tiny {{ font-size: 11px; color: {t.muted}; }}
 QLabel#FieldLabel {{ font-size: 13px; font-weight: 650; color: {t.text_soft}; }}

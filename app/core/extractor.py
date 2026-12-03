@@ -91,8 +91,9 @@ class ThumbnailWorker(QThread):
     def run(self) -> None:
         try:
             request = Request(self.url)
-            with MediaYoutubeDL({'quiet': True, 'socket_timeout': 15}) as ydl, ydl.urlopen(request) as response:
-                data = response.read(8 * 1024 * 1024)
+            with MediaYoutubeDL({'quiet': True, 'socket_timeout': 15}, auto_init=False) as ydl:
+                with ydl.urlopen(request) as response:
+                    data = response.read(8 * 1024 * 1024)
             self.succeeded.emit(data)
         except Exception:
             self.failed.emit()

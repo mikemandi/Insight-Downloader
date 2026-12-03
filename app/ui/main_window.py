@@ -50,6 +50,7 @@ from app.ui.widgets import (
     ModeSelector,
     PreviewLabel,
     SettingsButton,
+    Spinner,
     Toast,
 )
 
@@ -82,7 +83,15 @@ class MainWindow(QMainWindow):
         self.theme_mode = str(self.settings.value("theme", "system"))
         self.auto_updates = self._setting_bool("auto_updates", True)
         self._pending_download_after_runtime = False
+        self._runtime_phase = ""
+        self._runtime_bytes: tuple[int, int] | None = None
         self._cancel_requested = False
+        self._direct_connection = False
+        self._queued_retry: bool | None = None
+        self._activity_started = 0.0
+        self._elapsed_timer = QTimer(self)
+        self._elapsed_timer.setInterval(1000)
+        self._elapsed_timer.timeout.connect(self._update_elapsed)
         self._closing = False
         self._close_timer = QTimer(self)
         self._close_timer.setInterval(200)
@@ -157,6 +166,7 @@ class MainWindow(QMainWindow):
         self.bottom_sheet.opened.connect(header.setDisabled)
         self.bottom_sheet.opened.connect(scroll.setDisabled)
         self.bottom_sheet.opened.connect(self.action_bar.setDisabled)
+        self.bottom_sheet.downloadRetryRequested.connect(self._retry_download)
         self._fit_workspace()
 
     def _build_header(self) -> QWidget:
@@ -245,11 +255,11 @@ class MainWindow(QMainWindow):
         self.empty_artwork = MediaArtwork()
         layout.addWidget(self.empty_artwork, 1)
         layout.addSpacing(12)
-        title = QLabel("Добавьте ссылку")
+        title = self.empty_title = QLabel("Добавьте ссылку")
         title.setObjectName("MediaTitle")
         layout.addWidget(title)
         layout.addSpacing(2)
-        hint = QLabel("Можно перетащить её прямо в окно.")
+        hint = self.empty_hint = QLabel("Можно перетащить её прямо в окно.")
         hint.setObjectName("Muted")
         hint.setWordWrap(True)
         layout.addWidget(hint)
@@ -315,18 +325,6 @@ class MainWindow(QMainWindow):
         self.quality_label.setBuddy(self.quality_combo)
         self.form.addRow(self.quality_label, self.quality_combo)
 
-        save_label = QLabel("Папка")
-        save_label.setObjectName("FieldLabel")
-        save_row = QHBoxLayout()
-        save_row.setSpacing(6)
-        self.folder_value = ElideLabel(str(self.output_dir))
-        self.folder_value.setObjectName("Soft")
-        save_row.addWidget(self.folder_value, 1)
-        self.folder_button = QPushButton("Изменить")
-        self.folder_button.setObjectName("TextButton")
-        self.folder_button.clicked.connect(self.choose_output_dir)
-        save_row.addWidget(self.folder_button)
-        self.form.addRow(save_label, save_row)
         layout.addStretch()
         return pane
 
@@ -356,22 +354,32 @@ class MainWindow(QMainWindow):
         self.cancel_button.clicked.connect(self.cancel_download)
         self.action_stack.addWidget(self.cancel_button)
         row.addWidget(self.action_stack)
+        self.action_stack.hide()
         bar.setFixedHeight(86)
         return bar
 
     def _build_ready_state(self) -> QWidget:
         page = QWidget()
-        layout = QVBoxLayout(page)
+        row = QHBoxLayout(page)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(14)
+        layout = QVBoxLayout()
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(4)
         layout.setAlignment(Qt.AlignVCenter)
-        self.ready_title = QLabel("Ожидаем ссылку")
+        self.ready_title = QLabel("Папка загрузок")
         self.ready_title.setObjectName("Strong")
         self.ready_title.setWordWrap(True)
-        self.ready_hint = ElideLabel()
-        self.ready_hint.setObjectName("Muted")
+        self.folder_value = ElideLabel(str(self.output_dir))
+        self.folder_value.setObjectName("Muted")
         layout.addWidget(self.ready_title)
-        layout.addWidget(self.ready_hint)
+        layout.addWidget(self.folder_value)
+        row.addLayout(layout, 1)
+        self.folder_button = QPushButton("Изменить папку")
+        self.folder_button.setObjectName("Secondary")
+        self.folder_button.setCursor(Qt.PointingHandCursor)
+        self.folder_button.clicked.connect(self.choose_output_dir)
+        row.addWidget(self.folder_button)
         return page
 
     def _build_progress_state(self) -> QWidget:
@@ -379,14 +387,20 @@ class MainWindow(QMainWindow):
         page.setObjectName("DownloadState")
         layout = QVBoxLayout(page)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(7)
+        layout.setSpacing(5)
+        layout.setAlignment(Qt.AlignVCenter)
 
         header = QHBoxLayout()
-        self.status_label = ElideLabel("Подготавливаем загрузку")
+        header.setSpacing(7)
+        self.activity_spinner = Spinner()
+        header.addWidget(self.activity_spinner)
+        self.status_label = ElideLabel()
         self.status_label.setObjectName("Strong")
         header.addWidget(self.status_label, 1)
-        self.percent_label = QLabel("0%")
+        self.percent_label = QLabel()
         self.percent_label.setObjectName("Percent")
+        self.percent_label.setMinimumWidth(self.percent_label.fontMetrics().horizontalAdvance("≈ 100%") + 8)
+        self.percent_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         header.addWidget(self.percent_label)
         layout.addLayout(header)
 
@@ -394,13 +408,20 @@ class MainWindow(QMainWindow):
         self.progress.setRange(0, 100)
         self.progress.setValue(0)
         self.progress.setTextVisible(False)
+        self.progress.setAccessibleName("Прогресс текущей операции")
+        policy = self.progress.sizePolicy()
+        policy.setRetainSizeWhenHidden(True)
+        self.progress.setSizePolicy(policy)
         layout.addWidget(self.progress)
 
         detail_row = QHBoxLayout()
         detail_row.setSpacing(6)
-        self.stats_label = ElideLabel("Соединяемся с источником…")
+        self.stats_label = ElideLabel()
         self.stats_label.setObjectName("Muted")
         detail_row.addWidget(self.stats_label, 1)
+        self.elapsed_label = QLabel()
+        self.elapsed_label.setObjectName("Muted")
+        detail_row.addWidget(self.elapsed_label)
         layout.addLayout(detail_row)
 
         return page
@@ -430,6 +451,19 @@ class MainWindow(QMainWindow):
 
     def _set_state_page(self, index: int) -> None:
         self.state_stack.setCurrentIndex(index)
+        self.action_stack.setVisible(self.media is not None)
+        if index == 1:
+            if not self._elapsed_timer.isActive():
+                self._activity_started = time.monotonic()
+                self._update_elapsed()
+                self._elapsed_timer.start()
+        else:
+            self._elapsed_timer.stop()
+            self.activity_spinner.stop()
+
+    def _update_elapsed(self) -> None:
+        seconds = int(time.monotonic() - self._activity_started)
+        self.elapsed_label.setText(f"Прошло {format_duration(seconds) if seconds else '0:00'}")
 
     # ------------------------------------------------------------- settings
 
@@ -518,12 +552,17 @@ class MainWindow(QMainWindow):
         if self._closing:
             return
         if self.runtime_bootstrap_worker is not None:
+            if self._pending_download_after_runtime:
+                self._show_runtime_stage()
+                if self._runtime_bytes is not None:
+                    self._runtime_progress(*self._runtime_bytes)
             return
         existing = find_ffmpeg_dir()
         if existing is not None:
             self._background_runtime_installed(str(existing))
             return
 
+        self._runtime_status("Ищем медиадвижок для установки…")
         worker = MediaRuntimeInstallWorker(self)
         worker.status.connect(self._runtime_status)
         worker.progress.connect(self._runtime_progress)
@@ -535,10 +574,16 @@ class MainWindow(QMainWindow):
         worker.start()
 
     def _runtime_status(self, text: str) -> None:
-        if self._pending_download_after_runtime:
-            self._on_download_status(text)
+        self._runtime_phase = text
+        self._runtime_bytes = None
+        if self._pending_download_after_runtime and not self._cancel_requested:
+            self._show_runtime_stage()
+
+    def _show_runtime_stage(self) -> None:
+        self._show_activity(self._runtime_phase, "FFmpeg нужен для обработки видео и аудио.")
 
     def _runtime_progress(self, downloaded: int, total: int) -> None:
+        self._runtime_bytes = downloaded, total
         if self._pending_download_after_runtime and not self._cancel_requested:
             self._show_transfer_progress(downloaded, total)
             self.stats_label.setText(f"{human_bytes(downloaded)} / {human_bytes(total)}" if total else human_bytes(downloaded))
@@ -697,7 +742,7 @@ class MainWindow(QMainWindow):
     # -------------------------------------------------------------- input
 
     def _source_edited(self) -> None:
-        if not self.media and self.ready_title.text() == "Ожидаем ссылку":
+        if not self.media:
             return
         self.media = None
         self.thumbnail_worker = None
@@ -706,8 +751,7 @@ class MainWindow(QMainWindow):
         self.media_stack.setCurrentIndex(0)
         self._refresh_quality_for_mode()
         self._set_state_page(0)
-        self.ready_title.setText("Ожидаем ссылку")
-        self.ready_hint.setText("")
+        self.ready_title.setText("Папка загрузок")
         self.download_button.setText("Скачать")
         self.download_button.setEnabled(False)
         self.analyze_button.setText("Анализировать")
@@ -753,9 +797,10 @@ class MainWindow(QMainWindow):
         self._set_primary_step("analyze")
         self.media_stack.setCurrentIndex(0)
         self.download_button.setEnabled(False)
+        self.empty_title.setText("Читаем страницу")
+        self.empty_hint.setText("Получаем сведения о медиа и доступные форматы.")
+        self.ready_title.setText("Папка загрузок")
         self._set_state_page(0)
-        self.ready_title.setText("Анализируем ссылку…")
-        self.ready_hint.setText("Получаем метаданные и доступные форматы.")
         self.quality_combo.clear()
         self.quality_combo.addItem("Анализируем…", None)
         self.quality_combo.setEnabled(False)
@@ -782,8 +827,7 @@ class MainWindow(QMainWindow):
         self.video_meta.setText("  ·  ".join(part for part in compact_meta if part and part != "—"))
         self._refresh_quality_for_mode()
 
-        self.ready_title.setText("Готово к скачиванию")
-        self.ready_hint.setText(self._selection_summary())
+        self.ready_title.setText("Папка загрузок")
         self._set_state_page(0)
         self.download_button.setEnabled(True)
         self._set_primary_step("download")
@@ -801,11 +845,14 @@ class MainWindow(QMainWindow):
             self.preview.setText("Превью недоступно")
 
     def _on_extract_failed(self, message: str) -> None:
-        self.ready_title.setText("Не удалось проанализировать ссылку")
-        self.ready_hint.setText("Проверьте адрес и попробуйте ещё раз.")
+        self._set_state_page(0)
+        self.ready_title.setText("Папка загрузок")
+        self._refresh_quality_for_mode()
         self._show_error("Не удалось обработать ссылку", self._short_error(message))
 
     def _on_extract_finished(self) -> None:
+        self.empty_title.setText("Добавьте ссылку")
+        self.empty_hint.setText("Можно перетащить её прямо в окно.")
         self.analyze_button.setEnabled(True)
         self.analyze_button.setText("Обновить" if self.media else "Анализировать")
         self.url_input.setEnabled(True)
@@ -864,16 +911,12 @@ class MainWindow(QMainWindow):
     def _on_mode_changed(self, mode: str) -> None:
         self.settings.setValue("mode", mode)
         self._refresh_quality_for_mode()
-        if self.media:
-            self.ready_hint.setText(self._selection_summary())
 
     def _quality_changed(self, _index: int) -> None:
         if self.media and self.state_stack.currentIndex() == 2:
             self._set_state_page(0)
-            self.ready_title.setText("Готово к скачиванию")
+            self.ready_title.setText("Папка загрузок")
             self.download_button.setText("Скачать")
-        if self.media:
-            self.ready_hint.setText(self._selection_summary())
 
     def _selection_summary(self) -> str:
         mode = self.mode_selector.mode()
@@ -900,19 +943,27 @@ class MainWindow(QMainWindow):
         if directory:
             self._set_output_dir(directory)
 
-    def start_download(self) -> None:
+    def _retry_download(self, direct_connection: bool) -> None:
+        if self.action_stack.currentWidget() is self.cancel_button:
+            self._queued_retry = direct_connection
+        else:
+            self.start_download(direct_connection)
+
+    def start_download(self, direct_connection: bool = False) -> None:
+        if self._closing:
+            return
         if not self.media:
             self._show_error("Сначала проанализируйте ссылку", "Нажмите «Анализировать», чтобы получить доступные форматы и качество.")
             return
         if self._pending_download_after_runtime or (self.download_worker and self.download_worker.isRunning()):
             return
+        self._direct_connection = direct_connection
         self._download_directory = self.output_dir
         self._set_download_active(True)
         self.last_download_path = None
         self._set_state_page(1)
         if find_ffmpeg_dir() is None:
             self._pending_download_after_runtime = True
-            self._on_download_status("Подготавливаем медиадвижок…")
             self._bootstrap_media_runtime()
         else:
             self._begin_download()
@@ -936,7 +987,7 @@ class MainWindow(QMainWindow):
         height = selected_quality if mode == "video" else None
         audio_quality = str(selected_quality) if mode in {"mp3", "wav"} and selected_quality is not None else None
 
-        self._on_download_status("Подготавливаем загрузку…")
+        self._on_download_status("Запускаем загрузку…")
 
         worker = DownloadWorker(
             url=self.media.url,
@@ -945,12 +996,14 @@ class MainWindow(QMainWindow):
             mode=mode,
             height=height,
             audio_quality=audio_quality,
+            direct_connection=self._direct_connection,
             parent=self,
         )
         worker.progress.connect(self._on_download_progress)
         worker.status.connect(self._on_download_status)
         worker.succeeded.connect(self._on_download_success)
         worker.failed.connect(self._on_download_failed)
+        worker.proxy_failed.connect(self._on_proxy_failed)
         worker.cancelled.connect(self._on_download_cancelled)
         worker.finished.connect(self._on_download_finished)
         self.download_worker = worker
@@ -959,34 +1012,44 @@ class MainWindow(QMainWindow):
     def _on_download_status(self, text: str) -> None:
         if self._cancel_requested:
             return
-        self.status_label.setText(text)
-        self.stats_label.setText("")
-        self.percent_label.clear()
-        self.progress.setRange(0, 0)
+        self._show_activity(text, self._selection_summary())
 
-    def _show_transfer_progress(self, downloaded: int, total: int | None) -> None:
+    def _show_activity(self, text: str, detail: str) -> None:
+        self.status_label.setText(text)
+        self.stats_label.setText(detail)
+        self._show_transfer_progress(0, None)
+
+    def _show_transfer_progress(self, downloaded: int, total: int | None, estimate: bool = False) -> None:
         if total:
+            self.activity_spinner.stop()
             percent = max(0, min(100, int((downloaded or 0) * 100 / total)))
             self.progress.setRange(0, 100)
             self.progress.setValue(percent)
-            self.percent_label.setText(f"{percent}%")
+            self.progress.show()
+            self.percent_label.setText(f"{'≈ ' if estimate else ''}{percent}%")
+            self.percent_label.show()
         else:
-            self.progress.setRange(0, 0)
-            self.percent_label.setText("…")
+            self.progress.hide()
+            self.percent_label.hide()
+            self.percent_label.clear()
+            self.activity_spinner.start()
 
     def _on_download_progress(self, data: dict) -> None:
         if self._cancel_requested:
             return
         downloaded = data.get("downloaded") or 0
         total = data.get("total")
-        self._show_transfer_progress(downloaded, total)
-        size = f"{human_bytes(downloaded)} / {human_bytes(total)}" if total else human_bytes(downloaded)
+        estimate = bool(data.get("total_estimated"))
+        self._show_transfer_progress(downloaded, total, estimate)
+        size = human_bytes(downloaded)
+        if total:
+            size += f" из {'≈ ' if estimate else ''}{human_bytes(total)}"
         details = [size]
         if data.get("speed"):
             details.append(human_speed(data["speed"]))
         if data.get("eta") is not None:
-            details.append(format_eta(data["eta"]))
-        self.status_label.setText("Скачивание")
+            details.append(f"Осталось {format_eta(data['eta'])}")
+        self.status_label.setText(data.get("title") or "Скачиваем файл")
         self.stats_label.setText("  ·  ".join(details))
 
     def _on_download_success(self, path: str) -> None:
@@ -1001,31 +1064,33 @@ class MainWindow(QMainWindow):
         self._set_primary_step("download")
         self.download_button.setText("Скачать ещё раз")
 
-    def _on_download_failed(self, message: str) -> None:
+    def _on_proxy_failed(self, message: str) -> None:
+        self._on_download_failed(message + " Можно подключиться напрямую только для этой загрузки.", offer_direct_retry=True)
+
+    def _on_download_failed(self, message: str, *, offer_direct_retry: bool = False) -> None:
         self._set_state_page(0)
         self.download_button.setText("Повторить")
         self.ready_title.setText("Загрузка не завершена")
-        self.ready_hint.setText("Исправьте причину ошибки и попробуйте снова.")
-        self._show_error("Не удалось скачать файл", self._short_error(message))
+        self._show_error("Не удалось скачать файл", self._short_error(message), offer_direct_retry=offer_direct_retry)
 
     def _on_download_cancelled(self) -> None:
         self._set_state_page(0)
         self.download_button.setText("Скачать")
         self.ready_title.setText("Загрузка отменена")
-        self.ready_hint.setText("Можно изменить параметры и начать снова.")
 
     def _on_download_finished(self) -> None:
         self._set_download_active(False)
+        if self._queued_retry is not None:
+            direct_connection = self._queued_retry
+            self._queued_retry = None
+            self.start_download(direct_connection)
 
     def cancel_download(self) -> None:
         worker = self.runtime_bootstrap_worker if self._pending_download_after_runtime else self.download_worker
         if not worker or (not self._pending_download_after_runtime and not worker.isRunning()):
             return
         self._cancel_requested = True
-        self.status_label.setText("Завершаем операцию…")
-        self.stats_label.setText("")
-        self.percent_label.clear()
-        self.progress.setRange(0, 0)
+        self._show_activity("Отменяем загрузку…", self._selection_summary())
         self.cancel_button.setEnabled(False)
         self.cancel_button.setText("Отменяем…")
         if self._pending_download_after_runtime:
@@ -1046,9 +1111,9 @@ class MainWindow(QMainWindow):
 
     # -------------------------------------------------------------- helpers
 
-    def _show_error(self, title: str, message: str) -> None:
+    def _show_error(self, title: str, message: str, *, offer_direct_retry: bool = False) -> None:
         if not self._closing:
-            self.bottom_sheet.show_error(title, message)
+            self.bottom_sheet.show_error(title, message, offer_direct_retry=offer_direct_retry)
 
     @staticmethod
     def _short_error(message: str) -> str:

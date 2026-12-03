@@ -346,6 +346,7 @@ class Spinner(QWidget):
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
+        self.setObjectName("ActivitySpinner")
         self.setFixedSize(16, 16)
         self._angle = 0
         self._timer = QTimer(self)
@@ -355,7 +356,8 @@ class Spinner(QWidget):
 
     def start(self) -> None:
         self.show()
-        self._timer.start()
+        if not self._timer.isActive() and self.style().styleHint(QStyle.SH_Widget_Animate):
+            self._timer.start()
 
     def stop(self) -> None:
         self._timer.stop()
@@ -368,7 +370,7 @@ class Spinner(QWidget):
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
-        pen = QPen(self.palette().highlight().color())
+        pen = QPen(self.palette().windowText().color())
         pen.setWidth(2)
         pen.setCapStyle(Qt.RoundCap)
         painter.setPen(pen)
@@ -408,6 +410,7 @@ class BottomSheet(QWidget):
     """Modal, animated bottom sheet for errors and important feedback."""
 
     opened = Signal(bool)
+    downloadRetryRequested = Signal(bool)
 
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
@@ -438,19 +441,36 @@ class BottomSheet(QWidget):
         self.message.setWordWrap(True)
         layout.addWidget(self.message)
 
+        self.retry_actions = QWidget()
+        actions = QHBoxLayout(self.retry_actions)
+        actions.setContentsMargins(0, 5, 0, 0)
+        actions.setSpacing(8)
+        actions.addStretch()
+        self.retry_button = QPushButton("Повторить")
+        self.retry_button.setObjectName("Secondary")
+        self.retry_button.clicked.connect(lambda: self._choose_retry(False))
+        actions.addWidget(self.retry_button)
+        self.direct_button = QPushButton("Скачать без прокси")
+        self.direct_button.setObjectName("Primary")
+        self.direct_button.clicked.connect(lambda: self._choose_retry(True))
+        actions.addWidget(self.direct_button)
+        layout.addWidget(self.retry_actions)
+        self._selected_retry: bool | None = None
         self._closing = False
         self._anim = QPropertyAnimation(self.sheet, b"pos", self)
         self._anim.finished.connect(self._finish_animation)
         self._anim.setDuration(180)
         self._anim.setEasingCurve(QEasingCurve.OutCubic)
 
-    def show_error(self, title: str, message: str) -> None:
+    def show_error(self, title: str, message: str, *, offer_direct_retry: bool = False) -> None:
         parent = self.parentWidget()
         if not parent:
             return
         self.setGeometry(parent.rect())
         self.title.setText(title)
         self.message.setText(message)
+        self._selected_retry = None
+        self.retry_actions.setVisible(offer_direct_retry)
         width = min(620, max(520, parent.width() - 96))
         self.sheet.setFixedWidth(width)
         height = max(118, self.sheet.layout().totalHeightForWidth(width))
@@ -468,6 +488,11 @@ class BottomSheet(QWidget):
         self._anim.setStartValue(QPoint(x, parent.height() + 8))
         self._anim.setEndValue(QPoint(x, target_y))
         self._anim.start()
+
+    def _choose_retry(self, direct_connection: bool) -> None:
+        if not self._closing:
+            self._selected_retry = direct_connection
+            self.close_sheet()
 
     def close_sheet(self) -> None:
         if not self.isVisible():
@@ -495,6 +520,10 @@ class BottomSheet(QWidget):
             self.hide()
             self.opened.emit(False)
             self._closing = False
+            if self._selected_retry is not None:
+                direct_connection = self._selected_retry
+                self._selected_retry = None
+                self.downloadRetryRequested.emit(direct_connection)
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
