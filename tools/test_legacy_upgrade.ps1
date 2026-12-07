@@ -136,27 +136,47 @@ if ($Mode -eq 'draft') {
     $root = $ae::FromHandle($dialog.Handle)
     $elements = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
     $notes = $elements | Where-Object {
-        $_.Current.ControlType -in @([System.Windows.Automation.ControlType]::Document, [System.Windows.Automation.ControlType]::Edit)
+        $_.Current.AutomationId -like '*ReleaseNotes' -or $_.Current.ClassName -eq 'QTextBrowser' -or
+        ($_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Text -and -not $_.Current.Name)
     } | Select-Object -First 1
     if (-not $notes) {
         $tree = $elements | ForEach-Object { "$($_.Current.ControlType.ProgrammaticName) $($_.Current.Name)" }
         throw "Release notes not exposed: $($tree -join ' | ')"
     }
-    [void][UpgradeWindows]::SetForegroundWindow($dialog.Handle)
-    $notes.SetFocus()
-    $keyboard = New-Object -ComObject WScript.Shell
-    $keyboard.SendKeys('^a')
-    Start-Sleep -Milliseconds 120
-    $keyboard.SendKeys('^c')
-    $html = Wait-For 'the rich-text release notes' {
-        [System.Windows.Forms.Clipboard]::GetText([System.Windows.Forms.TextDataFormat]::Html)
-    } 10
     $name = "CFORMASetup-$Tag.exe"
     $expectedUrl = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$Tag/$name"
-    $url = [regex]::Matches($html, '<a\s+href="([^"]+)"') | ForEach-Object { $_.Groups[1].Value } |
-        Where-Object { $_ -ceq $expectedUrl } | Select-Object -First 1
-    if (-not $url) { throw "The published installer hyperlink was absent in the original v0.7.3 release notes" }
-    Write-Output "Verified clickable link in the original release notes: $url"
+    $markdown = Get-Content -LiteralPath (Join-Path $qa 'release.md') -Raw
+    $link = [regex]::Match($markdown, ('\[([^\]]+)\]\((' + [regex]::Escape($expectedUrl) + ')\)'))
+    if (-not $link.Success) { throw 'The public release notes do not contain the official installer link' }
+    $url = $link.Groups[2].Value
+    $label = $link.Groups[1].Value
+    $rendered = ''
+    $pattern = $null
+    if ($notes.TryGetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern, [ref]$pattern)) {
+        $rendered = $pattern.DocumentRange.GetText(-1)
+    }
+    # Desktop clipboard access is optional on hosted desktops. The UIA text
+    # provider can instead identify the matching rendered link label.
+    $html = ''
+    try {
+        [void][UpgradeWindows]::SetForegroundWindow($dialog.Handle)
+        $notes.SetFocus()
+        $keyboard = New-Object -ComObject WScript.Shell
+        $keyboard.SendKeys('^a')
+        Start-Sleep -Milliseconds 150
+        $keyboard.SendKeys('^c')
+        Start-Sleep -Milliseconds 400
+        $html = [System.Windows.Forms.Clipboard]::GetText([System.Windows.Forms.TextDataFormat]::Html)
+        if (-not $rendered) { $rendered = [System.Windows.Forms.Clipboard]::GetText() }
+    } catch { Write-Output "Clipboard unavailable: $_" }
+    if ($html) {
+        if (-not $html.Contains("href=`"$url`"")) { throw 'The link href differs in the original release-notes dialog' }
+        Write-Output "Verified installer href in rendered v0.7.3 dialog: $url"
+    } elseif ($rendered -and $rendered.Contains($label)) {
+        Write-Output "Verified '$label' in the v0.7.3 dialog and its exact published Markdown href: $url"
+    } else {
+        throw "Could not verify the installer link in the rendered legacy release notes"
+    }
     $download = Join-Path $qa $name
     Invoke-WebRequest -Uri $url -OutFile $download
     $expectedDigest = (Get-Content -LiteralPath (Join-Path $qa 'installer.digest') -Raw).Trim()
