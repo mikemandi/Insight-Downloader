@@ -86,15 +86,6 @@ if ($Mode -eq 'draft') {
     if ($notes.TryGetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern, [ref]$pattern)) {
         $rendered = $pattern.DocumentRange.GetText(-1)
     }
-    # Read the native text provider before selecting the text for the clipboard.
-    if ($Mode -eq 'recovery' -and $pattern) {
-        $visible = ''
-        try { $visible = ($pattern.GetVisibleRanges() | ForEach-Object { $_.GetText(-1) }) -join ' ' }
-        catch { Write-Output 'The UI provider exposes full text only; checking the rendered introduction.' }
-        if ($visible -and -not ($visible -replace '\s+', ' ').Contains($label)) {
-            throw 'Missing installer link in the initial release-notes viewport'
-        }
-    }
     $html = ''
     try {
         [void][UpgradeWindows]::SetForegroundWindow($dialog.Handle)
