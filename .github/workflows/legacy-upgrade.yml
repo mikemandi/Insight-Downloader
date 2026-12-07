@@ -78,6 +78,9 @@ jobs:
             $release = gh api "repos/$env:GITHUB_REPOSITORY/releases/latest" | ConvertFrom-Json
             if ($LASTEXITCODE -or $release.draft -or $release.prerelease) { throw 'Could not verify the stable release' }
             if ($release.tag_name -cne $env:RELEASE_TAG) { throw "Public latest is $($release.tag_name)" }
+            $installer = $release.assets | Where-Object name -eq "CFORMASetup-$env:RELEASE_TAG.exe"
+            if ($installer.digest -notmatch '^sha256:[a-fA-F0-9]{64}$') { throw 'Missing published installer digest' }
+            $installer.digest | Set-Content -LiteralPath (Join-Path $qa 'installer.digest') -Encoding ascii
           }
       - name: Stage the verified archive for the original updater
         if: inputs.mode == 'draft'

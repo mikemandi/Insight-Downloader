@@ -62,6 +62,7 @@ public class UpgradeWindows {
     [DllImport("user32.dll")] static extern int GetWindowThreadProcessId(IntPtr h, out int p);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder text, int limit);
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, int message, IntPtr w, IntPtr l);
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
     static string Title(IntPtr h) {
         var title = new StringBuilder(256);
         GetWindowText(h, title, title.Capacity);
@@ -128,8 +129,47 @@ if ($Mode -eq 'draft') {
     Write-Output "The stock v0.7.3 app offered version $version on startup"
     $badge.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
     $dialog = Wait-For 'the update dialog' { Find-AppWindow $oldExe "Обновление $version - Insight Downloader" }
-    $confirm = Wait-For 'the download and update control' { Get-Button $dialog.Handle 'Скачать и обновить' }
-    $confirm.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    # Read the hyperlink that v0.7.3 actually rendered, including its href.
+    # The original QTextBrowser publishes HTML to the clipboard when copied.
+    Add-Type -AssemblyName System.Windows.Forms
+    $ae = [System.Windows.Automation.AutomationElement]
+    $root = $ae::FromHandle($dialog.Handle)
+    $elements = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+    $notes = $elements | Where-Object {
+        $_.Current.ControlType -in @([System.Windows.Automation.ControlType]::Document, [System.Windows.Automation.ControlType]::Edit)
+    } | Select-Object -First 1
+    if (-not $notes) {
+        $tree = $elements | ForEach-Object { "$($_.Current.ControlType.ProgrammaticName) $($_.Current.Name)" }
+        throw "Release notes not exposed: $($tree -join ' | ')"
+    }
+    [void][UpgradeWindows]::SetForegroundWindow($dialog.Handle)
+    $notes.SetFocus()
+    $keyboard = New-Object -ComObject WScript.Shell
+    $keyboard.SendKeys('^a')
+    Start-Sleep -Milliseconds 120
+    $keyboard.SendKeys('^c')
+    $html = Wait-For 'the rich-text release notes' {
+        [System.Windows.Forms.Clipboard]::GetText([System.Windows.Forms.TextDataFormat]::Html)
+    } 10
+    $name = "CFORMASetup-$Tag.exe"
+    $expectedUrl = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$Tag/$name"
+    $url = [regex]::Matches($html, '<a\s+href="([^"]+)"') | ForEach-Object { $_.Groups[1].Value } |
+        Where-Object { $_ -ceq $expectedUrl } | Select-Object -First 1
+    if (-not $url) { throw "The published installer hyperlink was absent in the original v0.7.3 release notes" }
+    Write-Output "Verified clickable link in the original release notes: $url"
+    $download = Join-Path $qa $name
+    Invoke-WebRequest -Uri $url -OutFile $download
+    $expectedDigest = (Get-Content -LiteralPath (Join-Path $qa 'installer.digest') -Raw).Trim()
+    if ("sha256:$((Get-FileHash -LiteralPath $download).Hash)" -ne $expectedDigest) { throw 'Installer digest mismatch' }
+    $later = Wait-For 'the Later button' { Get-Button $dialog.Handle 'Позже' }
+    $later.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    if (-not [UpgradeWindows]::PostMessage($oldWindow.Handle, 16, [IntPtr]::Zero, [IntPtr]::Zero)) { throw 'Could not close v0.7.3' }
+    if (-not $old.WaitForExit(20000)) { throw 'v0.7.3 did not close normally' }
+    # Let Inno discover the existing install directory and previous shortcut tasks.
+    $setup = Start-Process -FilePath $download -ArgumentList '/CURRENTUSER /VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -WindowStyle Hidden -Wait -PassThru
+    if ($setup.ExitCode) { throw "Linked CFORMA installer exited with $($setup.ExitCode)" }
+    # In silent mode Inno skips its final checkbox to launch the app.
+    Start-Process -FilePath $exePath -WorkingDirectory $installDir -WindowStyle Normal
 }
 $newWindow = Wait-For 'CFORMA relaunch from the old installation directory' { Find-AppWindow $exePath 'CFORMA' } 200
 [void](Wait-For 'the CFORMA download workspace' { Get-Button $newWindow.Handle 'Анализировать' })

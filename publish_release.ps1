@@ -1,4 +1,4 @@
-$ErrorActionPreference = "Stop"
+﻿$ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 
 $Python = ".\.venv\Scripts\python.exe"
@@ -37,11 +37,25 @@ foreach ($Asset in $Assets) {
 & $Python tools\verify_release.py release $Version
 if ($LASTEXITCODE -ne 0) { throw "Release package verification failed." }
 
-$NotesArgs = @("--generate-notes")
+$InstallerUrl = "https://github.com/$Repository/releases/download/$Tag/CFORMASetup-v$Version.exe"
+$ReleaseNotes = ""
 if (Test-Path "CHANGELOG.md") {
-    $NotesArgs = @("--notes-file", "CHANGELOG.md")
+    $History = Get-Content "CHANGELOG.md" -Raw -Encoding UTF8
+    $Section = [regex]::Match($History, "(?ms)^# CFORMA $([regex]::Escape($Version))[ \t]*\r?\n(.*?)(?=^# |\z)")
+    if ($Section.Success) { $ReleaseNotes = $Section.Value.Trim() }
 }
-
-& gh release create $Tag @Assets --repo $Repository --title "CFORMA $Tag" @NotesArgs
-if ($LASTEXITCODE -ne 0) { throw "GitHub release publish failed." }
+# 0.7.3 renders these notes inside a modal that can prevent its updater from exiting.
+if (-not $ReleaseNotes.Contains($InstallerUrl)) {
+    $Guide = "[Скачать установщик CFORMA для Windows]($InstallerUrl)"
+    $Guide += "`n`nВ Insight Downloader 0.7.3 откройте эту ссылку, нажмите «Позже», закройте приложение и запустите скачанный установщик."
+    $ReleaseNotes = ($Guide + "`n`n" + $ReleaseNotes).Trim()
+}
+$NotesFile = [IO.Path]::GetTempFileName()
+try {
+    [IO.File]::WriteAllText($NotesFile, $ReleaseNotes, [Text.UTF8Encoding]::new($false))
+    & gh release create $Tag @Assets --repo $Repository --title "CFORMA $Tag" --notes-file $NotesFile --latest
+    if ($LASTEXITCODE -ne 0) { throw "GitHub release publish failed." }
+} finally {
+    Remove-Item -LiteralPath $NotesFile -ErrorAction SilentlyContinue
+}
 Write-Host "Release $Tag published." -ForegroundColor Green
