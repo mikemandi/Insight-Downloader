@@ -63,6 +63,8 @@ public class UpgradeWindows {
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder text, int limit);
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, int message, IntPtr w, IntPtr l);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
     static string Title(IntPtr h) {
         var title = new StringBuilder(256);
         GetWindowText(h, title, title.Capacity);
@@ -183,8 +185,13 @@ if ($Mode -eq 'draft') {
     if ("sha256:$((Get-FileHash -LiteralPath $download).Hash)" -ne $expectedDigest) { throw 'Installer digest mismatch' }
     $later = Wait-For 'the Later button' { Get-Button $dialog.Handle 'Позже' }
     $later.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    [void](Wait-For 'the update dialog to dismiss and the old main window to accept input' {
+        -not [UpgradeWindows]::IsWindowVisible($dialog.Handle) -and
+            [UpgradeWindows]::IsWindowEnabled($oldWindow.Handle)
+    } 15)
+    [void][UpgradeWindows]::SetForegroundWindow($oldWindow.Handle)
     if (-not [UpgradeWindows]::PostMessage($oldWindow.Handle, 16, [IntPtr]::Zero, [IntPtr]::Zero)) { throw 'Could not close v0.7.3' }
-    if (-not $old.WaitForExit(20000)) { throw 'v0.7.3 did not close normally' }
+    [void](Wait-For 'v0.7.3 to exit after closing its main window' { $old.HasExited } 30)
     # Let Inno discover the existing install directory and previous shortcut tasks.
     $setup = Start-Process -FilePath $download -ArgumentList '/CURRENTUSER /VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -WindowStyle Hidden -Wait -PassThru
     if ($setup.ExitCode) { throw "Linked CFORMA installer exited with $($setup.ExitCode)" }
