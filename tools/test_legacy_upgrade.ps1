@@ -25,25 +25,68 @@ function Wait-For($description, [scriptblock]$probe, [int]$seconds = 60) {
         if ($result) { return $result }
         Start-Sleep -Milliseconds 300
     } while ([DateTime]::UtcNow -lt $deadline)
-    throw "Timed out waiting for $description"
+    $running = Get-Process | Where-Object ProcessName -match 'CFORMA|Insight|setup' |
+        Select-Object Id, SessionId, ProcessName, MainWindowTitle, Path | Out-String
+    $titles = [UpgradeWindows]::Titles() -join ' | '
+    throw "Timed out waiting for $description. Desktop windows: $titles. Processes: $running"
 }
 
-function Get-Button($appId, $name) {
+function Get-Button($window, $name) {
     $ae = [System.Windows.Automation.AutomationElement]
-    $pidFilter = [System.Windows.Automation.PropertyCondition]::new($ae::ProcessIdProperty, [int]$appId)
     $nameFilter = [System.Windows.Automation.PropertyCondition]::new($ae::NameProperty, $name)
-    $scope = [System.Windows.Automation.TreeScope]
-    foreach ($window in $ae::RootElement.FindAll($scope::Children, $pidFilter)) {
-        try {
-            $button = $window.FindFirst($scope::Descendants, $nameFilter)
-            if ($button -and $button.Current.IsEnabled -and -not $button.Current.IsOffscreen) { return $button }
-        } catch [System.Windows.Automation.ElementNotAvailableException] { continue }
+    $root = $ae::FromHandle($window)
+    $button = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $nameFilter)
+    if ($button -and $button.Current.IsEnabled) { return $button }
+}
+
+function Find-AppWindow($binary, $title) {
+    $processName = [IO.Path]::GetFileNameWithoutExtension($binary)
+    foreach ($process in (Get-Process -Name $processName -ErrorAction SilentlyContinue)) {
+        if ($process.Path -ne $binary) { continue }
+        $hwnd = [UpgradeWindows]::Find($process.Id, $title)
+        if ($hwnd -ne [IntPtr]::Zero) { return @{ App=$process; Handle=$hwnd } }
     }
 }
 
 $env:QT_ACCESSIBILITY = '1'
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
+Add-Type @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+public class UpgradeWindows {
+    delegate bool Visitor(IntPtr h, IntPtr data);
+    [DllImport("user32.dll")] static extern bool EnumWindows(Visitor f, IntPtr data);
+    [DllImport("user32.dll")] static extern int GetWindowThreadProcessId(IntPtr h, out int p);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder text, int limit);
+    [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, int message, IntPtr w, IntPtr l);
+    static string Title(IntPtr h) {
+        var title = new StringBuilder(256);
+        GetWindowText(h, title, title.Capacity);
+        return title.ToString();
+    }
+    public static IntPtr Find(int pid, string expected) {
+        var found = IntPtr.Zero;
+        EnumWindows((h, _) => {
+            int owner; GetWindowThreadProcessId(h, out owner);
+            if (owner == pid && Title(h) == expected) found = h;
+            return found == IntPtr.Zero;
+        }, IntPtr.Zero);
+        return found;
+    }
+    public static string[] Titles() {
+        var titles = new List<string>();
+        EnumWindows((h, _) => {
+            var title = Title(h);
+            if (title.Length > 0) titles.Add(title);
+            return true;
+        }, IntPtr.Zero);
+        return titles.ToArray();
+    }
+}
+'@
 $installer = Join-Path $qa 'InsightDownloaderSetup-v0.7.3.exe'
 if ((Get-FileHash -LiteralPath $installer).Hash -ne '0D65BBA3484671DDFE2BD0EE82C05470A3E515F5B798317A865882A6B0AA3266') {
     throw 'Unexpected v0.7.3 installer digest'
@@ -63,11 +106,11 @@ foreach ($entry in @{ theme='light'; mode='mp3'; output_dir=$folder; auto_update
     New-ItemProperty -LiteralPath $oldPrefs.PSPath -Name $entry.Key -Value $entry.Value -Force | Out-Null
 }
 $oldExe = Join-Path $installDir $oldName
-$old = Start-Process -FilePath $oldExe -WorkingDirectory $installDir -PassThru -WindowStyle Hidden
-[void](Wait-For 'the v0.7.3 window' {
-    $old.Refresh()
-    $old.MainWindowTitle -eq 'Insight Downloader'
-})
+# These UI windows belong to the disposable runner's own desktop.
+Start-Process -FilePath $oldExe -WorkingDirectory $installDir -WindowStyle Normal
+$oldWindow = Wait-For 'the v0.7.3 window' { Find-AppWindow $oldExe 'Insight Downloader' }
+$old = $oldWindow.App
+Write-Output "Found original v0.7.3 window, PID $($old.Id)"
 if ($Mode -eq 'draft') {
     # The stock updater accepts this exact command from the running v0.7.3 GUI.
     # The draft is intentionally absent from the public /releases/latest API.
@@ -78,21 +121,18 @@ if ($Mode -eq 'draft') {
         '--pid', $old.Id, '--archive', "`"$archive`"", '--target', "`"$installDir`"",
         '--exe', "`"$oldName`"", '--version', $version
     )
-    if (-not $old.CloseMainWindow()) { throw 'Could not close v0.7.3' }
+    if (-not [UpgradeWindows]::PostMessage($oldWindow.Handle, 16, [IntPtr]::Zero, [IntPtr]::Zero)) { throw 'Could not close v0.7.3' }
     if (-not $updater.WaitForExit(160000) -or $updater.ExitCode -ne 0) { throw 'Legacy updater failed' }
 } else {
-    $badge = Wait-For 'the automatic in-app update notification' { Get-Button $old.Id "Обновить · $version" }
+    $badge = Wait-For 'the automatic in-app update notification' { Get-Button $oldWindow.Handle "Обновить · $version" }
     Write-Output "The stock v0.7.3 app offered version $version on startup"
     $badge.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-    $confirm = Wait-For 'the download and update control' { Get-Button $old.Id 'Скачать и обновить' }
+    $dialog = Wait-For 'the update dialog' { Find-AppWindow $oldExe "Обновление $version" }
+    $confirm = Wait-For 'the download and update control' { Get-Button $dialog.Handle 'Скачать и обновить' }
     $confirm.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
 }
-$new = Wait-For 'CFORMA relaunch from the old installation directory' {
-    Get-Process -Name CFORMA -ErrorAction SilentlyContinue |
-        Where-Object { $_.Path -eq $exePath -and $_.MainWindowTitle -eq 'CFORMA' } |
-        Select-Object -First 1
-} 200
-[void](Wait-For 'the CFORMA download workspace' { Get-Button $new.Id 'Анализировать' })
+$newWindow = Wait-For 'CFORMA relaunch from the old installation directory' { Find-AppWindow $exePath 'CFORMA' } 200
+[void](Wait-For 'the CFORMA download workspace' { Get-Button $newWindow.Handle 'Анализировать' })
 if (-not $old.HasExited) { throw 'The old application is still running' }
 $registration = Get-ItemProperty $uninstall
 if ($registration.DisplayName -notlike 'CFORMA*' -or $registration.DisplayVersion -ne $version) {
@@ -116,4 +156,4 @@ foreach ($special in @('Programs', 'DesktopDirectory')) {
     if (Test-Path (Join-Path $links 'Insight Downloader.lnk')) { throw "Old shortcut remains in $links" }
 }
 Write-Output "v0.7.3 upgraded to $version; native relaunch, shortcuts, uninstall entry, preferences and file preservation passed."
-[void]$new.CloseMainWindow()
+[void][UpgradeWindows]::PostMessage($newWindow.Handle, 16, [IntPtr]::Zero, [IntPtr]::Zero)
