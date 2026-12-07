@@ -5,10 +5,12 @@ import ctypes
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import zipfile
 import winreg
+from ctypes import wintypes
 from pathlib import Path
 
 
@@ -21,20 +23,33 @@ def _wait_for_process(pid: int, timeout_ms: int = 120_000) -> None:
             except OSError:
                 return
             time.sleep(0.25)
-        return
+        raise TimeoutError("Приложение ещё работает. Закройте его и повторите обновление.")
 
-    SYNCHRONIZE = 0x00100000
-    WAIT_TIMEOUT = 0x00000102
-    kernel32 = ctypes.windll.kernel32
-    handle = kernel32.OpenProcess(SYNCHRONIZE, False, pid)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    open_process = kernel32.OpenProcess
+    open_process.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    open_process.restype = wintypes.HANDLE
+    wait = kernel32.WaitForSingleObject
+    wait.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+    wait.restype = wintypes.DWORD
+    close = kernel32.CloseHandle
+    close.argtypes = (wintypes.HANDLE,)
+    close.restype = wintypes.BOOL
+
+    handle = open_process(0x00100000, False, pid)  # SYNCHRONIZE
     if not handle:
-        return
+        error = ctypes.get_last_error()
+        if error == 87:  # ERROR_INVALID_PARAMETER for a PID that has exited
+            return
+        raise ctypes.WinError(error)
     try:
-        result = kernel32.WaitForSingleObject(handle, timeout_ms)
-        if result == WAIT_TIMEOUT:
-            time.sleep(1)
+        result = wait(handle, timeout_ms)
+        if result == 258:  # WAIT_TIMEOUT
+            raise TimeoutError("Приложение ещё работает. Закройте его и повторите обновление.")
+        if result != 0:  # WAIT_OBJECT_0
+            raise ctypes.WinError(ctypes.get_last_error())
     finally:
-        kernel32.CloseHandle(handle)
+        close(handle)
 
 
 def _safe_extract(archive: Path, destination: Path) -> None:
@@ -89,7 +104,59 @@ def _update_uninstall_version(version: str) -> None:
         pass
 
 
+def _start_legacy_migration(legacy_exe: Path) -> None:
+    """0.7.x always restarts its old executable after unpacking an update."""
+    install_dir = legacy_exe.parent
+    setup = install_dir / "CFORMAMigration" / "setup.exe"
+    if not setup.is_file():
+        raise RuntimeError("Установщик CFORMA отсутствует в пакете обновления.")
+
+    # The installer removes the old EXE and shortcuts. Release its file lock
+    # by running the rest of the migration from a private temporary directory.
+    temp_dir = Path(tempfile.mkdtemp(prefix="CFORMA-migration-"))
+    helper = temp_dir / "CFORMAUpdater.exe"
+    shutil.copy2(legacy_exe, helper)
+    subprocess.Popen(
+        [str(helper), "--migrate-legacy", str(install_dir), "--pid", str(os.getppid())],
+        cwd=temp_dir,
+        env={**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"},
+        close_fds=True,
+    )
+
+
+def _install_legacy_update(install_dir: Path, pid: int) -> None:
+    # PyInstaller --onefile keeps the parent bootloader alive until its child
+    # exits. Wait for that parent before asking Inno Setup to replace files.
+    _wait_for_process(pid)
+    setup = install_dir / "CFORMAMigration" / "setup.exe"
+    subprocess.run(
+        [str(setup), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", f"/DIR={install_dir}"],
+        cwd=install_dir,
+        check=True,
+    )
+    program = install_dir / "CFORMA.exe"
+    if not program.is_file():
+        raise RuntimeError("Установщик завершился, но CFORMA.exe отсутствует.")
+    subprocess.Popen([str(program)], cwd=install_dir, close_fds=True)
+    # Cleanup is best-effort after a successful installation and relaunch.
+    try:
+        setup.unlink()
+        setup.parent.rmdir()
+    except OSError:
+        pass
+
+
 def main() -> int:
+    if len(sys.argv) == 1 and Path(sys.executable).name.casefold() == "insight downloader.exe":
+        _start_legacy_migration(Path(sys.executable).resolve())
+        return 0
+    if sys.argv[1:2] == ["--migrate-legacy"]:
+        migration = argparse.ArgumentParser()
+        migration.add_argument("--migrate-legacy", type=Path, required=True)
+        migration.add_argument("--pid", type=int, required=True)
+        args = migration.parse_args()
+        _install_legacy_update(args.migrate_legacy.resolve(), args.pid)
+        return 0
     parser = argparse.ArgumentParser()
     parser.add_argument("--pid", type=int, required=True)
     parser.add_argument("--archive", required=True)

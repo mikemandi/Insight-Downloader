@@ -132,14 +132,6 @@ def fetch_latest_update() -> UpdateInfo | None:
     )
 
 
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for block in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
-
-
 class UpdateCheckWorker(QThread):
     found = Signal(object)
     up_to_date = Signal()
@@ -167,15 +159,13 @@ class UpdateDownloadWorker(QThread):
         self.info = info
 
     def run(self) -> None:
+        temp_target = None
         try:
             if not self.info.download_url:
                 raise UpdateError("У релиза отсутствует URL файла обновления.")
 
             update_dir = Path(tempfile.gettempdir()) / "CFORMA" / "updates"
             update_dir.mkdir(parents=True, exist_ok=True)
-            target = update_dir / f"CFORMA-{self.info.version}.zip"
-            temp_target = target.with_suffix(".zip.part")
-
             request = urllib.request.Request(
                 self.info.download_url,
                 headers={"User-Agent": f"CFORMA/{__version__}"},
@@ -183,23 +173,33 @@ class UpdateDownloadWorker(QThread):
 
             self.status.emit("Скачиваем обновление…")
             downloaded = 0
-            with urllib.request.urlopen(request, timeout=30) as response, temp_target.open("wb") as output:
+            digest = hashlib.sha256()
+            with urllib.request.urlopen(request, timeout=30) as response, tempfile.NamedTemporaryFile(
+                dir=update_dir, prefix="CFORMA-", suffix=".zip.part", delete=False,
+            ) as output:
+                temp_target = Path(output.name)
                 total = int(response.headers.get("Content-Length") or self.info.size or 0)
                 while True:
                     chunk = response.read(256 * 1024)
                     if not chunk:
                         break
                     output.write(chunk)
+                    digest.update(chunk)
                     downloaded += len(chunk)
                     self.progress.emit(downloaded, total)
 
+            if any(size and downloaded != size for size in (self.info.size, total)):
+                raise UpdateError("Пакет обновления получен не полностью. Повторите загрузку.")
             if self.info.sha256:
                 self.status.emit("Проверяем целостность…")
-                actual = _sha256(temp_target)
-                if actual.lower() != self.info.sha256.lower():
+                if digest.hexdigest() != self.info.sha256.lower():
                     raise UpdateError("SHA-256 обновления не совпал. Файл удалён.")
 
+            target = temp_target.with_suffix("")
             temp_target.replace(target)
             self.succeeded.emit(str(target))
         except Exception as exc:
             self.failed.emit(str(exc))
+        finally:
+            if temp_target is not None:
+                temp_target.unlink(missing_ok=True)

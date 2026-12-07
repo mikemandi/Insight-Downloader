@@ -21,17 +21,21 @@ if (-not (Get-Command gh -ErrorAction SilentlyContinue)) {
 }
 
 $Assets = @(
+    "release\CFORMASetup-v$Version.exe",
+    "release\InsightDownloader-update.zip",
+    "release\InsightDownloader-update.zip.sha256",
     "release\CFORMA-update.zip",
     "release\CFORMA-update.zip.sha256",
     "release\CFORMAMediaRuntime.7z",
     "release\CFORMAMediaRuntime.7z.sha256"
 )
-$Setup = "release\CFORMASetup-v$Version.exe"
-if (Test-Path $Setup) { $Assets += $Setup }
 
 foreach ($Asset in $Assets) {
     if (-not (Test-Path $Asset)) { throw "Missing release asset: $Asset. Run build_release.cmd first." }
 }
+
+& $Python tools\verify_release.py release $Version
+if ($LASTEXITCODE -ne 0) { throw "Release package verification failed." }
 
 $NotesArgs = @("--generate-notes")
 if (Test-Path "CHANGELOG.md") {

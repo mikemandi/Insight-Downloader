@@ -1,0 +1,59 @@
+name: Legacy Windows upgrade
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: CFORMA release to test
+        required: true
+        default: v0.8.3
+        type: string
+      mode:
+        description: Draft package or automatic update from the public latest release
+        required: true
+        default: public
+        type: choice
+        options:
+          - public
+          - draft
+
+permissions:
+  contents: read
+
+jobs:
+  migration:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    env:
+      RELEASE_TAG: ${{ inputs.tag }}
+      CHECK_MODE: ${{ inputs.mode }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Download the published old installer and verify the target release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RELEASE_TAG -cnotmatch '^v\d+\.\d+\.\d+$') { throw 'Expected vMAJOR.MINOR.PATCH' }
+          $qa = Join-Path $env:RUNNER_TEMP legacy-upgrade
+          New-Item -ItemType Directory -Path $qa | Out-Null
+          gh release download v0.7.3 --repo $env:GITHUB_REPOSITORY --pattern InsightDownloaderSetup-v0.7.3.exe --dir $qa
+          if ($LASTEXITCODE) { throw 'Could not fetch the v0.7.3 installer' }
+          if ($env:CHECK_MODE -eq 'draft') {
+            gh release download $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY --pattern InsightDownloader-update.zip --dir $qa
+            if ($LASTEXITCODE) { throw 'Could not fetch the legacy update archive' }
+            $release = gh release view $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY --json assets | ConvertFrom-Json
+            $asset = $release.assets | Where-Object name -eq 'InsightDownloader-update.zip'
+            $hash = (Get-FileHash (Join-Path $qa 'InsightDownloader-update.zip')).Hash
+            if ($asset.digest -ne "sha256:$hash") { throw 'Draft ZIP digest mismatch' }
+          } else {
+            $release = Invoke-RestMethod "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases/latest"
+            if ($release.tag_name -cne $env:RELEASE_TAG) { throw "Public latest is $($release.tag_name)" }
+          }
+      - name: Exercise the Windows upgrade and inspect the relaunched app
+        shell: pwsh
+        run: |
+          ./tools/test_legacy_upgrade.ps1 -Tag $env:RELEASE_TAG -Mode $env:CHECK_MODE

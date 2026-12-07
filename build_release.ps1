@@ -150,6 +150,8 @@ if ($ISCC) {
     Write-Host "Using Inno Setup: $ISCC"
     & "$ISCC" "/DMyAppVersion=$Version" "installer\CFORMA.iss"
     if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed with exit code $LASTEXITCODE." }
+    & $Python tools\package_legacy_update.py "$ReleaseDir\CFORMASetup-v$Version.exe" "$MainDist\CFORMAUpdater.exe" "$ReleaseDir"
+    if ($LASTEXITCODE -ne 0) { throw "Legacy update package creation failed." }
 } else {
     Write-Warning "Inno Setup not found. Install it with: winget install --id JRSoftware.InnoSetup -e"
 }
