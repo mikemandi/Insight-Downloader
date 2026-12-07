@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][ValidatePattern('^v\d+\.\d+\.\d+$')][string]$Tag,
-    [Parameter(Mandatory)][ValidateSet('public', 'draft')][string]$Mode
+    [Parameter(Mandatory)][ValidateSet('public', 'draft', 'recovery')][string]$Mode
 )
 
 $ErrorActionPreference = 'Stop'
@@ -86,8 +86,15 @@ if ($Mode -eq 'draft') {
     if ($notes.TryGetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern, [ref]$pattern)) {
         $rendered = $pattern.DocumentRange.GetText(-1)
     }
-    # Desktop clipboard access is optional on hosted desktops. The UIA text
-    # provider can instead identify the matching rendered link label.
+    # Read the native text provider before selecting the text for the clipboard.
+    if ($Mode -eq 'recovery' -and $pattern) {
+        $visible = ''
+        try { $visible = ($pattern.GetVisibleRanges() | ForEach-Object { $_.GetText(-1) }) -join ' ' }
+        catch { Write-Output 'The UI provider exposes full text only; checking the rendered introduction.' }
+        if ($visible -and -not ($visible -replace '\s+', ' ').Contains($label)) {
+            throw 'Missing installer link in the initial release-notes viewport'
+        }
+    }
     $html = ''
     try {
         [void][UpgradeWindows]::SetForegroundWindow($dialog.Handle)
@@ -108,18 +115,59 @@ if ($Mode -eq 'draft') {
     } else {
         throw "Could not verify the installer link in the rendered legacy release notes"
     }
+    if ($Mode -eq 'recovery') {
+        $intro = ($rendered -replace '\s+', ' ').Trim()
+        $index = $intro.IndexOf($label, [StringComparison]::Ordinal)
+        if ($index -lt 0 -or $index -gt 145 -or $intro.Substring(0,$index) -notmatch '0\.7\.3') {
+            throw 'The installer link must immediately follow the 0.7.3 heading in the rendered release notes'
+        }
+    }
     $download = Join-Path $qa $name
     Invoke-WebRequest -Uri $url -OutFile $download
     $expectedDigest = (Get-Content -LiteralPath (Join-Path $qa 'installer.digest') -Raw).Trim()
     if ("sha256:$((Get-FileHash -LiteralPath $download).Hash)" -ne $expectedDigest) { throw 'Installer digest mismatch' }
-    $later = Wait-For 'the Later button' { Get-Button $dialog.Handle 'Позже' }
-    $later.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-    [void](Wait-For 'the update dialog to dismiss and the old main window to accept input' {
-        -not [UpgradeWindows]::IsWindowVisible($dialog.Handle) -and
-            [UpgradeWindows]::IsWindowEnabled($oldWindow.Handle)
-    } 15)
-    [void][UpgradeWindows]::SetForegroundWindow($oldWindow.Handle)
-    if (-not [UpgradeWindows]::PostMessage($oldWindow.Handle, 16, [IntPtr]::Zero, [IntPtr]::Zero)) { throw 'Could not close v0.7.3' }
+    if ($Mode -eq 'recovery') {
+        # Keep a read handle to the original image so this reproduces the
+        # reported failure even on a host where the Qt modal exits in time.
+        $lock = [IO.File]::Open($oldExe, 'Open', 'Read', 'Read')
+        try {
+            $primary = Wait-For 'the original primary action' { Get-Button $dialog.Handle 'Скачать и обновить' }
+            $primary.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+            $failure = Wait-For 'the stock updater error after its 120-second exit timeout' {
+                foreach ($process in (Get-Process -Name InsightUpdater -ErrorAction SilentlyContinue)) {
+                    $handle = [UpgradeWindows]::Find($process.Id, 'Insight Downloader Updater')
+                    if ($handle -ne [IntPtr]::Zero) { return @{ App=$process; Handle=$handle } }
+                }
+            } 240
+            $log = Get-Content -LiteralPath (Join-Path $env:LOCALAPPDATA 'Insight Downloader\updater.log') -Raw
+            if ($log -notmatch '(?i)\[(Errno 13|WinError (32|5))\][^\r\n]*Insight Downloader\.exe') {
+                throw "The original client reported a different failure: $log"
+            }
+            $dismiss = Wait-For 'the error acknowledgement' { Get-Button $failure.Handle 'OK' }
+            $dismiss.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+            if (-not $failure.App.WaitForExit(15000)) { throw 'The stock updater is still running' }
+        } finally {
+            $lock.Dispose()
+        }
+        if (-not $old.HasExited) {
+            $null = $old.CloseMainWindow()
+            if (-not $old.WaitForExit(5000)) {
+                if ($old.Path -ne $oldExe) { throw 'Unexpected process in the isolated profile' }
+                # Equivalent to End task for the frozen modal on a clean runner.
+                $old.Kill()
+            }
+        }
+        Write-Output 'Verified the denied write to the original EXE and dismissed the stock updater error.'
+    } else {
+        $later = Wait-For 'the Later button' { Get-Button $dialog.Handle 'Позже' }
+        $later.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+        [void](Wait-For 'the update dialog to dismiss and the old main window to accept input' {
+            -not [UpgradeWindows]::IsWindowVisible($dialog.Handle) -and
+                [UpgradeWindows]::IsWindowEnabled($oldWindow.Handle)
+        } 15)
+        [void][UpgradeWindows]::SetForegroundWindow($oldWindow.Handle)
+        if (-not [UpgradeWindows]::PostMessage($oldWindow.Handle, 16, [IntPtr]::Zero, [IntPtr]::Zero)) { throw 'Could not close v0.7.3' }
+    }
     [void](Wait-For 'v0.7.3 to exit after closing its main window' { $old.HasExited } 30)
     # Let Inno discover the existing install directory and previous shortcut tasks.
     $setup = Start-Process -FilePath $download -ArgumentList '/CURRENTUSER /VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -WindowStyle Hidden -Wait -PassThru

@@ -42,22 +42,10 @@ foreach ($Asset in $Assets) {
 & $Python tools\verify_release.py release $Version $Repository
 if ($LASTEXITCODE -ne 0) { throw "Release package verification failed." }
 
-$InstallerUrl = "https://github.com/$Repository/releases/download/$Tag/CFORMASetup-v$Version.exe"
-$ReleaseNotes = ""
-if (Test-Path "CHANGELOG.md") {
-    $History = Get-Content "CHANGELOG.md" -Raw -Encoding UTF8
-    $Section = [regex]::Match($History, "(?ms)^# CFORMA $([regex]::Escape($Version))[ \t]*\r?\n(.*?)(?=^# |\z)")
-    if ($Section.Success) { $ReleaseNotes = $Section.Value.Trim() }
-}
-# 0.7.3 renders these notes inside a modal that can prevent its updater from exiting.
-if (-not $ReleaseNotes.Contains($InstallerUrl)) {
-    $Guide = "[Скачать установщик CFORMA для Windows]($InstallerUrl)"
-    $Guide += "`n`nВ Insight Downloader 0.7.3 откройте эту ссылку, нажмите «Позже», закройте приложение и запустите скачанный установщик."
-    $ReleaseNotes = ($Guide + "`n`n" + $ReleaseNotes).Trim()
-}
 $NotesFile = [IO.Path]::GetTempFileName()
 try {
-    [IO.File]::WriteAllText($NotesFile, $ReleaseNotes, [Text.UTF8Encoding]::new($false))
+    & $Python tools\release_notes.py $Version $Repository $NotesFile
+    if ($LASTEXITCODE -ne 0) { throw "Could not prepare release notes." }
     $Revision = (& git rev-parse --verify HEAD).Trim()
     if ($LASTEXITCODE -ne 0 -or -not $Revision) { throw "Cannot identify the release revision." }
     & gh release create $Tag @Assets --repo $Repository --target $Revision --title "CFORMA $Tag" --notes-file $NotesFile --latest

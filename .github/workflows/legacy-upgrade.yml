@@ -9,12 +9,13 @@ on:
         default: v0.8.4
         type: string
       mode:
-        description: Draft package or automatic update from the public latest release
+        description: Published installer link, recovery from a locked legacy EXE, or draft ZIP
         required: true
         default: public
         type: choice
         options:
           - public
+          - recovery
           - draft
 
 permissions:
@@ -53,7 +54,7 @@ jobs:
 
   migration:
     needs: fetch-draft
-    if: ${{ !cancelled() && (inputs.mode == 'public' || needs.fetch-draft.result == 'success') }}
+    if: ${{ !cancelled() && (inputs.mode != 'draft' || needs.fetch-draft.result == 'success') }}
     runs-on: windows-2022
     timeout-minutes: 15
     env:
@@ -74,7 +75,7 @@ jobs:
           New-Item -ItemType Directory -Path $qa | Out-Null
           gh release download v0.7.3 --repo $env:GITHUB_REPOSITORY --pattern InsightDownloaderSetup-v0.7.3.exe --dir $qa
           if ($LASTEXITCODE) { throw 'Could not fetch the v0.7.3 installer' }
-          if ($env:CHECK_MODE -eq 'public') {
+          if ($env:CHECK_MODE -ne 'draft') {
             $release = gh api "repos/$env:GITHUB_REPOSITORY/releases/latest" | ConvertFrom-Json
             if ($LASTEXITCODE -or $release.draft -or $release.prerelease) { throw 'Could not verify the stable release' }
             if ($release.tag_name -cne $env:RELEASE_TAG) { throw "Public latest is $($release.tag_name)" }
