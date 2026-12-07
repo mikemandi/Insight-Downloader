@@ -134,8 +134,12 @@ if ($Mode -eq 'draft') {
             if ($log -notmatch '(?i)\[(Errno 13|WinError (32|5))\][^\r\n]*Insight Downloader\.exe') {
                 throw "The original client reported a different failure: $log"
             }
-            $dismiss = Wait-For 'the error acknowledgement' { Get-Button $failure.Handle 'OK' }
-            $dismiss.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+            Write-Output "Original updater log: $($log.Trim())"
+            # The stock helper uses a native MessageBoxW. WM_COMMAND/IDOK is
+            # its acknowledgement and also works with localized button labels.
+            if (-not [UpgradeWindows]::PostMessage($failure.Handle, 0x0111, [IntPtr]1, [IntPtr]::Zero)) {
+                throw 'Could not dismiss the original updater error'
+            }
             if (-not $failure.App.WaitForExit(15000)) { throw 'The stock updater is still running' }
         } finally {
             $lock.Dispose()
