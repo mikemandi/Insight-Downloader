@@ -104,6 +104,7 @@ if ($Repository) {
     if ($Repository -notmatch "^[^/\s]+/[^/\s]+$") {
         throw "Invalid GitHub repository '$Repository'. Use OWNER/REPOSITORY."
     }
+    $Repository = (& $Python -c "import sys; from app.config import canonical_repository; print(canonical_repository(sys.argv[1]))" $Repository).Trim()
     Write-Host "Updater repository: $Repository" -ForegroundColor Green
 } else {
     Write-Warning "Automatic updates and first-run media runtime download will be disabled."

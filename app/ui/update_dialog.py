@@ -1,6 +1,9 @@
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal
+import re
+
+from PySide6.QtCore import Qt, QUrl, Signal
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QDialog,
     QHBoxLayout,
@@ -11,6 +14,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from app.config import UPDATE_REPOSITORY
 from app.core.formatting import human_bytes
 from app.core.update_service import UpdateInfo
 
@@ -22,6 +26,7 @@ class UpdateDialog(QDialog):
         super().__init__(parent)
         self.info = info
         self._downloading = False
+        self._media_busy = False
         self.setWindowTitle(f"Обновление {info.version}")
         self.setModal(True)
         self.setMinimumWidth(520)
@@ -31,14 +36,12 @@ class UpdateDialog(QDialog):
         layout.setContentsMargins(22, 20, 22, 20)
         layout.setSpacing(14)
 
-        title = QLabel(f"Доступен CFORMA {info.version}")
+        title = QLabel(f"Доступна CFORMA {info.version}")
         title.setObjectName("DialogTitle")
         layout.addWidget(title)
 
-        subtitle = QLabel(
-            f"Текущая версия будет обновлена автоматически без повторной установки. "
-            f"Размер: {human_bytes(info.size)}"
-        )
+        size = f"Размер пакета · {human_bytes(info.size)}. " if info.size > 0 else ""
+        subtitle = QLabel(size + "После установки CFORMA откроется снова.")
         subtitle.setObjectName("Muted")
         subtitle.setWordWrap(True)
         layout.addWidget(subtitle)
@@ -51,7 +54,15 @@ class UpdateDialog(QDialog):
 
         self.status = QLabel("Готово к загрузке")
         self.status.setObjectName("Muted")
+        self.status.setWordWrap(True)
         layout.addWidget(self.status)
+
+        self.release_button = QPushButton("Открыть страницу релиза")
+        self.release_button.setObjectName("LinkButton")
+        self.release_button.setCursor(Qt.PointingHandCursor)
+        self.release_button.clicked.connect(self._open_release_page)
+        self.release_button.hide()
+        layout.addWidget(self.release_button, 0, Qt.AlignLeft)
 
         self.progress = QProgressBar()
         self.progress.setRange(0, 100)
@@ -73,9 +84,19 @@ class UpdateDialog(QDialog):
 
     def set_downloading(self, active: bool) -> None:
         self._downloading = active
-        self.install_button.setEnabled(not active)
+        self.release_button.hide()
+        self.install_button.setEnabled(not active and not self._media_busy)
         self.later_button.setEnabled(not active)
         self.progress.setVisible(active)
+
+    def set_media_busy(self, busy: bool) -> None:
+        if self._media_busy == busy:
+            return
+        self._media_busy = busy
+        if not self._downloading:
+            self.install_button.setEnabled(not busy)
+            self.status.setText("Обновление можно установить после завершения текущей операции."
+                                if busy else "Готово к загрузке")
 
     def set_progress(self, downloaded: int, total: int) -> None:
         if total > 0:
@@ -90,10 +111,20 @@ class UpdateDialog(QDialog):
     def set_status(self, text: str) -> None:
         self.status.setText(text)
 
-    def set_error(self, text: str) -> None:
+    def _official_release_page(self) -> bool:
+        return bool(re.fullmatch(r"[vV]?\d[\w.+-]*", self.info.tag, re.ASCII)) and (
+            self.info.page_url == f"https://github.com/{UPDATE_REPOSITORY}/releases/tag/{self.info.tag}"
+        )
+
+    def _open_release_page(self) -> None:
+        if self._official_release_page():
+            QDesktopServices.openUrl(QUrl(self.info.page_url))
+
+    def set_error(self, text: str, *, offer_installer: bool = False) -> None:
         self.set_downloading(False)
         self.progress.setRange(0, 100)
         self.status.setText(text)
+        self.release_button.setVisible(offer_installer and self._official_release_page())
 
     def reject(self) -> None:
         if self._downloading:

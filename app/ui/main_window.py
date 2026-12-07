@@ -3,6 +3,7 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
+from packaging.version import InvalidVersion, Version
 from PySide6.QtCore import Qt, QThread, QTimer
 from PySide6.QtGui import QGuiApplication, QIcon, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import (
@@ -60,6 +61,8 @@ class MainWindow(QMainWindow):
 
     WINDOW_WIDTH = 1040
     WINDOW_HEIGHT = 718
+    UPDATE_INTERVAL_MS = 6 * 60 * 60 * 1000
+    UPDATE_RETRY_MS = 15 * 60 * 1000
 
     def __init__(self) -> None:
         super().__init__()
@@ -82,6 +85,15 @@ class MainWindow(QMainWindow):
         self.output_dir = Path(self.settings.value("output_dir", str(Path.home() / "Downloads")))
         self.theme_mode = str(self.settings.value("theme", "system"))
         self.auto_updates = self._setting_bool("auto_updates", True)
+        self._known_update = ""
+        self._open_update_when_checked = False
+        self._update_timer = QTimer(self)
+        self._update_timer.setSingleShot(True)
+        self._update_timer.timeout.connect(self._auto_update_check)
+        self._ready_update: str | None = None
+        self._install_timer = QTimer(self)
+        self._install_timer.setInterval(400)
+        self._install_timer.timeout.connect(self._refresh_install_state)
         self._pending_download_after_runtime = False
         self._runtime_phase = ""
         self._runtime_bytes: tuple[int, int] | None = None
@@ -114,6 +126,7 @@ class MainWindow(QMainWindow):
         self._connect_system_theme_listener()
         self._install_shortcuts()
         self.url_input.setFocus()
+        self._restore_update_badge()
         self._schedule_update_check()
         self._schedule_media_runtime_bootstrap()
 
@@ -522,7 +535,7 @@ class MainWindow(QMainWindow):
         dialog.autoUpdatesChanged.connect(self._set_auto_updates)
         dialog.checkUpdatesRequested.connect(self._manual_update_check)
         dialog.viewUpdateRequested.connect(self._show_update_dialog)
-        dialog.set_update_status(*self._update_status)
+        dialog.set_update_status(*self._update_status, available=bool(self._known_update))
         self.settings_dialog = dialog
         try:
             dialog.exec()
@@ -538,6 +551,10 @@ class MainWindow(QMainWindow):
     def _set_auto_updates(self, enabled: bool) -> None:
         self.auto_updates = bool(enabled)
         self.settings.setValue("auto_updates", self.auto_updates)
+        if enabled:
+            self._check_for_updates()
+        else:
+            self._update_timer.stop()
 
     # ------------------------------------------------------- media runtime
 
@@ -614,19 +631,32 @@ class MainWindow(QMainWindow):
 
     # -------------------------------------------------------------- updates
 
-    def _schedule_update_check(self) -> None:
-        if not self.auto_updates or not updates_configured():
+    def _restore_update_badge(self) -> None:
+        version = str(self.settings.value("available_update_version", "") or "")
+        if not version:
             return
         try:
-            last_check = float(self.settings.value("last_update_check", 0) or 0)
-        except (TypeError, ValueError):
-            last_check = 0
-        if time.time() - last_check < 6 * 60 * 60:
-            return
-        QTimer.singleShot(1600, self._auto_update_check)
+            if Version(version) > Version(__version__):
+                self._set_update_badge(version)
+                self._set_update_status("available", f"Доступна версия {version}")
+                return
+        except InvalidVersion:
+            pass
+        self.settings.remove("available_update_version")
+
+    def _set_update_badge(self, version: str) -> None:
+        self._known_update = version
+        self.update_button.setText(f"Обновить · {version}" if version else "Обновить")
+        self.update_button.setEnabled(True)
+        self.update_button.setVisible(bool(version))
+
+    def _schedule_update_check(self) -> None:
+        if self.auto_updates:
+            self._update_timer.start(1600)
 
     def _auto_update_check(self) -> None:
-        if self.auto_updates and self._update_status[0] == "idle":
+        if self.auto_updates and not self._closing:
+            self._update_timer.start(self.UPDATE_INTERVAL_MS)
             self._check_for_updates()
 
     def _manual_update_check(self) -> None:
@@ -635,13 +665,13 @@ class MainWindow(QMainWindow):
     def _set_update_status(self, state: str, message: str, detail: str = "") -> None:
         self._update_status = (state, message, detail)
         if self.settings_dialog is not None:
-            self.settings_dialog.set_update_status(state, message, detail)
+            self.settings_dialog.set_update_status(state, message, detail, available=bool(self._known_update))
 
     def _check_for_updates(self) -> None:
-        if self._closing or self._update_status[0] == "checking":
+        if self._closing or self._update_status[0] == "checking" or self.update_dialog is not None:
             return
         if not updates_configured():
-            self._set_update_status("failed", "Проверка обновлений недоступна в этой сборке.")
+            self._update_check_failed("Проверка обновлений недоступна в этой сборке.")
             return
         self._set_update_status("checking", "Проверяем обновления…")
         worker = UpdateCheckWorker(self)
@@ -658,28 +688,45 @@ class MainWindow(QMainWindow):
             self.update_check_worker = None
 
     def _update_found(self, info: UpdateInfo) -> None:
-        self.settings.setValue("last_update_check", time.time())
+        newly_found = self._known_update != info.version
         self.update_info = info
+        self._set_update_badge(info.version)
+        self.settings.setValue("available_update_version", info.version)
         self._set_update_status("available", f"Доступна версия {info.version}")
-        self.update_button.setText(f"Обновить · {info.version}")
-        self.update_button.setVisible(True)
-        if self.settings_dialog is None:
+        if self.auto_updates:
+            self._update_timer.start(self.UPDATE_INTERVAL_MS)
+        if self._open_update_when_checked and not self._closing:
+            self._open_update_when_checked = False
+            QTimer.singleShot(0, self._show_update_dialog)
+        elif newly_found and self.settings_dialog is None and not self._closing:
             self._notify_update(info)
 
     def _update_up_to_date(self) -> None:
-        self.settings.setValue("last_update_check", time.time())
+        self.settings.remove("available_update_version")
         self.update_info = None
-        self.update_button.hide()
+        self._set_update_badge("")
         self._set_update_status("current", "Установлена последняя версия")
+        if self._open_update_when_checked and self.settings_dialog is None:
+            self.toast.show_message("Установлена последняя версия")
+        self._open_update_when_checked = False
+        if self.auto_updates:
+            self._update_timer.start(self.UPDATE_INTERVAL_MS)
 
     def _update_check_failed(self, message: str) -> None:
+        self._set_update_badge(self._known_update)
         self._set_update_status("failed", "Не удалось проверить обновления", message)
+        if self._open_update_when_checked and self.settings_dialog is None:
+            self.toast.show_message("Не удалось проверить обновление. Попробуйте ещё раз.")
+        self._open_update_when_checked = False
+        if self.auto_updates:
+            self._update_timer.start(self.UPDATE_RETRY_MS)
 
     def _notify_update(self, info: UpdateInfo) -> None:
         if not QSystemTrayIcon.isSystemTrayAvailable():
             return
         tray = QSystemTrayIcon(self.windowIcon(), self)
         tray.setToolTip("CFORMA")
+        tray.messageClicked.connect(self._show_update_dialog)
         tray.show()
         tray.showMessage(
             "Доступно обновление",
@@ -697,17 +744,64 @@ class MainWindow(QMainWindow):
             self._update_tray = None
 
     def _show_update_dialog(self) -> None:
+        if self._closing or self.update_dialog is not None:
+            return
         if self.update_info is None:
+            if self._known_update:
+                self._open_update_when_checked = True
+                self.update_button.setText("Проверяем…")
+                self.update_button.setEnabled(False)
+                self._check_for_updates()
             return
         dialog = UpdateDialog(self.update_info, self.settings_dialog or self)
         dialog.installRequested.connect(self._start_update_download)
         self.update_dialog = dialog
-        dialog.exec()
-        if self.update_dialog is dialog:
+        self._refresh_install_state()
+        self._install_timer.start()
+        try:
+            dialog.exec()
+        finally:
+            self._install_timer.stop()
             self.update_dialog = None
+            dialog.deleteLater()
+
+    def _media_busy(self) -> bool:
+        return self._pending_download_after_runtime or self._queued_retry is not None or any(
+            worker.isRunning() for worker in self.findChildren(QThread)
+            if worker not in (self.update_check_worker, self.update_download_worker)
+        )
+
+    def _refresh_install_state(self) -> None:
+        dialog = self.update_dialog
+        if dialog is None or self._closing:
+            return
+        busy = self._media_busy()
+        dialog.set_media_busy(busy)
+        if self._ready_update is None:
+            return
+        if busy:
+            dialog.set_status("Пакет скачан. Ждём завершения текущей операции…")
+            return
+        if any(worker.isRunning() for worker in self.findChildren(QThread)):
+            return
+        path, self._ready_update = self._ready_update, None
+        try:
+            launch_self_update(path, dialog.info.version)
+        except Exception as exc:
+            permission_denied = isinstance(exc, PermissionError) or isinstance(exc.__cause__, PermissionError)
+            dialog.set_error(str(exc), offer_installer=permission_denied)
+            return
+        self._install_timer.stop()
+        self._update_timer.stop()
+        dialog.accept()
+        if self.settings_dialog is not None:
+            self.settings_dialog.accept()
+        self._closing = True
+        self.close()
 
     def _start_update_download(self) -> None:
-        if self.update_info is None or self.update_dialog is None:
+        if self.update_dialog is None or self._media_busy():
+            self._refresh_install_state()
             return
         if not can_self_update():
             self.update_dialog.set_error("Самообновление доступно в установленной Windows-версии")
@@ -716,28 +810,28 @@ class MainWindow(QMainWindow):
             return
 
         self.update_dialog.set_downloading(True)
-        worker = UpdateDownloadWorker(self.update_info, self)
+        worker = UpdateDownloadWorker(self.update_dialog.info, self)
         worker.progress.connect(self.update_dialog.set_progress)
         worker.status.connect(self.update_dialog.set_status)
-        worker.succeeded.connect(self._apply_update)
+        worker.succeeded.connect(self._update_downloaded)
         worker.failed.connect(self._update_download_failed)
+        worker.finished.connect(self._update_transfer_finished)
+        worker.finished.connect(worker.deleteLater)
         self.update_download_worker = worker
         worker.start()
 
-    def _apply_update(self, zip_path: str) -> None:
-        try:
-            if self.update_info is None:
-                return
-            launch_self_update(zip_path, self.update_info.version)
-            if self.update_dialog:
-                self.update_dialog.accept()
-            self.close()
-        except Exception as exc:
-            self._update_download_failed(str(exc))
+    def _update_downloaded(self, zip_path: str) -> None:
+        self._ready_update = zip_path
+        self._refresh_install_state()
 
     def _update_download_failed(self, message: str) -> None:
         if self.update_dialog:
             self.update_dialog.set_error(message)
+
+    def _update_transfer_finished(self) -> None:
+        if self.update_download_worker is self.sender():
+            self.update_download_worker = None
+        self._refresh_install_state()
 
     # -------------------------------------------------------------- input
 

@@ -6,7 +6,7 @@ on:
       tag:
         description: CFORMA release to test
         required: true
-        default: v0.8.3
+        default: v0.8.4
         type: string
       mode:
         description: Draft package or automatic update from the public latest release

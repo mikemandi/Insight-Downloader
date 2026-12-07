@@ -1,0 +1,88 @@
+name: CFORMA Windows in-app update
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Target CFORMA release
+        required: true
+        default: v0.8.4
+        type: string
+      mode:
+        description: Public startup notification and update, or draft package and relaunch
+        required: true
+        default: public
+        type: choice
+        options: [public, draft]
+
+permissions:
+  contents: read
+
+jobs:
+  fetch-draft:
+    if: inputs.mode == 'draft'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # Reading unpublished release assets requires write access to releases.
+    # The job that executes Windows binaries receives only read access.
+    permissions:
+      contents: write
+    steps:
+      - name: Verify the draft update ZIP against its GitHub asset digest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          release=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,assets)
+          jq -e '.isDraft == true' <<<"$release" >/dev/null
+          digest=$(jq -er '.assets[] | select(.name == "CFORMA-update.zip") | .digest' <<<"$release")
+          [[ "$digest" =~ ^sha256:[[:xdigit:]]{64}$ ]]
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern 'CFORMA-update.zip'
+          printf '%s  CFORMA-update.zip\n' "${digest#sha256:}" | sha256sum --check
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-cforma-update
+          path: CFORMA-update.zip
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+
+  upgrade:
+    needs: fetch-draft
+    if: ${{ !cancelled() && (inputs.mode == 'public' || needs.fetch-draft.result == 'success') }}
+    runs-on: windows-2022
+    timeout-minutes: 15
+    env:
+      TAG: ${{ inputs.tag }}
+      MODE: ${{ inputs.mode }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch the published v0.8.3 installer
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:TAG -cnotmatch '^v\d+\.\d+\.\d+$') { throw 'Expected vMAJOR.MINOR.PATCH' }
+          $qa = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'cforma-upgrade')
+          gh release download v0.8.3 --repo $env:GITHUB_REPOSITORY --pattern 'CFORMASetup-v0.8.3.exe' --dir $qa.FullName
+          if ($LASTEXITCODE) { throw 'Could not download the published v0.8.3 installer' }
+          if ($env:MODE -eq 'public') {
+            $latest = gh api "repos/$env:GITHUB_REPOSITORY/releases/latest" | ConvertFrom-Json
+            if ($LASTEXITCODE -or $latest.draft -or $latest.prerelease -or $latest.tag_name -cne $env:TAG) {
+              throw "Target must be the current public stable release (found $($latest.tag_name))"
+            }
+          }
+      - name: Stage the verified package for the original updater
+        if: inputs.mode == 'draft'
+        uses: actions/download-artifact@v4
+        with:
+          name: verified-cforma-update
+          path: ${{ runner.temp }}/cforma-upgrade
+      - name: Upgrade the installed CFORMA and verify the relaunched app
+        shell: pwsh
+        run: ./tools/test_cforma_upgrade.ps1 -Tag $env:TAG -Mode $env:MODE

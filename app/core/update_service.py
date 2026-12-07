@@ -2,16 +2,22 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import tempfile
 import urllib.request
 from dataclasses import dataclass
+from http.client import HTTPException
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from packaging.version import InvalidVersion, Version
 from PySide6.QtCore import QThread, Signal
 
 from app import __version__
-from app.config import GITHUB_API_VERSION, UPDATE_ASSET_NAME, UPDATE_REPOSITORY
+from app.config import (
+    GITHUB_API_VERSION, UPDATE_ASSET_NAME, UPDATE_REPOSITORY,
+    UPDATE_REPOSITORY_ID, canonical_repository,
+)
 from app.core.runtime import app_base_dir
 
 
@@ -38,7 +44,7 @@ def configured_repository() -> str:
             payload = json.loads(external.read_text(encoding="utf-8-sig"))
             value = str(payload.get("repository") or "").strip()
             if value:
-                return value
+                return canonical_repository(value)
         except Exception:
             pass
     return UPDATE_REPOSITORY.strip()
@@ -53,14 +59,11 @@ def _normalize_version(value: str) -> Version:
     return Version(value.strip().lstrip("vV"))
 
 
-def fetch_latest_update() -> UpdateInfo | None:
-    if not updates_configured():
-        return None
-
-    repository = configured_repository()
-    url = f"https://api.github.com/repos/{repository}/releases/latest"
+def _latest_release(repository: str) -> dict:
+    # The numeric endpoint keeps working across GitHub repository renames.
+    api_path = f"repositories/{UPDATE_REPOSITORY_ID}" if repository == UPDATE_REPOSITORY else f"repos/{repository}"
     request = urllib.request.Request(
-        url,
+        f"https://api.github.com/{api_path}/releases/latest",
         headers={
             "Accept": "application/vnd.github+json",
             "X-GitHub-Api-Version": GITHUB_API_VERSION,
@@ -70,10 +73,40 @@ def fetch_latest_update() -> UpdateInfo | None:
 
     try:
         with urllib.request.urlopen(request, timeout=12) as response:
-            payload = json.load(response)
-    except Exception as exc:
+            return json.load(response)
+    except (OSError, HTTPException, ValueError):
+        # Shared IPs can exhaust the anonymous API quota. The public release
+        # page and its checksum asset are available independently of that quota.
+        pass
+    request = urllib.request.Request(
+        f"https://github.com/{repository}/releases/latest",
+        headers={"User-Agent": f"CFORMA/{__version__}"}, method="HEAD",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=12) as response:
+            page = urlsplit(response.geturl())
+    except (OSError, HTTPException) as exc:
         raise UpdateError(f"Не удалось проверить обновления: {exc}") from exc
+    match = re.fullmatch(r"/([\w.-]+/[\w.-]+)/releases/tag/(v?\d+\.\d+\.\d+)", page.path)
+    if page.scheme != "https" or page.netloc != "github.com" or not match:
+        raise UpdateError("GitHub не вернул страницу стабильного релиза. Проверьте подключение и повторите попытку.")
+    repository, tag = match.groups()
+    page_url = f"https://github.com{page.path}"
+    base = f"https://github.com/{repository}/releases/download/{tag}"
+    return {
+        "tag_name": tag, "html_url": page_url, "body": f"[Описание версии {tag} на GitHub]({page_url})",
+        "assets": [{"name": name, "browser_download_url": f"{base}/{name}"}
+                   for name in (UPDATE_ASSET_NAME, f"{UPDATE_ASSET_NAME}.sha256")],
+    }
 
+
+def fetch_latest_update() -> UpdateInfo | None:
+    if not updates_configured():
+        return None
+    repository = configured_repository()
+    payload = _latest_release(repository)
+    if payload.get("draft") or payload.get("prerelease"):
+        return None
     tag = str(payload.get("tag_name") or "").strip()
     if not tag:
         raise UpdateError("GitHub Release не содержит tag_name.")
@@ -98,7 +131,7 @@ def fetch_latest_update() -> UpdateInfo | None:
         )
 
     digest = str(asset.get("digest") or "")
-    sha256 = digest.split(":", 1)[1] if digest.startswith("sha256:") else None
+    sha256 = digest[7:] if re.fullmatch(r"sha256:[a-fA-F0-9]{64}", digest) else None
 
     if not sha256:
         checksum_name = f"{UPDATE_ASSET_NAME}.sha256"
@@ -119,6 +152,8 @@ def fetch_latest_update() -> UpdateInfo | None:
                     sha256 = candidate
             except Exception:
                 pass
+    if repository == UPDATE_REPOSITORY and not sha256:
+        raise UpdateError("Не удалось получить контрольную сумму обновления. Повторите проверку позже.")
 
     return UpdateInfo(
         version=str(latest),

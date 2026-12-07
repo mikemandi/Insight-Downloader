@@ -117,7 +117,14 @@ class SettingsDialog(QDialog):
         root.addSpacing(12)
 
         # Updates
-        root.addWidget(self._section_label("Обновления"))
+        update_heading = QHBoxLayout()
+        update_heading.addWidget(self._section_label("Обновления"), 1)
+        self.check_button = QPushButton("Проверить обновления")
+        self.check_button.setObjectName("LinkButton")
+        self.check_button.setCursor(Qt.PointingHandCursor)
+        self.check_button.clicked.connect(self.checkUpdatesRequested.emit)
+        update_heading.addWidget(self.check_button)
+        root.addLayout(update_heading)
         root.addSpacing(10)
         update_row = QHBoxLayout()
         update_row.setSpacing(12)
@@ -140,11 +147,6 @@ class SettingsDialog(QDialog):
         self.update_result.setWordWrap(True)
         self.update_result.setTextFormat(Qt.PlainText)
         check_row.addWidget(self.update_result, 1)
-        self.check_button = QPushButton("Проверить обновления")
-        self.check_button.setObjectName("LinkButton")
-        self.check_button.setCursor(Qt.PointingHandCursor)
-        self.check_button.clicked.connect(self.checkUpdatesRequested.emit)
-        check_row.addWidget(self.check_button)
         self.view_update = QPushButton("Об обновлении")
         self.view_update.setObjectName("LinkButton")
         self.view_update.clicked.connect(self.viewUpdateRequested.emit)
@@ -275,7 +277,7 @@ class SettingsDialog(QDialog):
         self.pages.setCurrentIndex(0)
         self.diagnostics_toggle.setFocus()
 
-    def set_update_status(self, state: str, message: str, detail: str = "") -> None:
+    def set_update_status(self, state: str, message: str, detail: str = "", *, available: bool = False) -> None:
         if state == "checking":
             self.update_spinner.start()
         else:
@@ -283,10 +285,9 @@ class SettingsDialog(QDialog):
         self.update_result.setText(message)
         self.update_result.setToolTip(detail)
         self.update_result.setAccessibleDescription(detail)
-        self.check_button.setVisible(state != "available")
         self.check_button.setEnabled(state != "checking")
         self.check_button.setText("Повторить" if state == "failed" else "Проверить обновления")
-        self.view_update.setVisible(state == "available")
+        self.view_update.setVisible(available or state == "available")
 
     @staticmethod
     def _select(combo: ChevronComboBox, value: str) -> None:
