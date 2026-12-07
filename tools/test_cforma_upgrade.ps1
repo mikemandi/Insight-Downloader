@@ -59,7 +59,7 @@ Start-Process -FilePath $program -WorkingDirectory $installDir -WindowStyle Norm
 $before = Wait-For 'the installed v0.8.3 app' { Find-AppWindow $program 'CFORMA' }
 if ($Mode -eq 'public') {
     Invoke-Control $before.Handle "Обновить · $version"
-    $offer = Wait-For 'the update offer' { Find-AppWindow $program "Обновление $version" }
+    $offer = Wait-For 'the update offer' { Find-AppWindow $program "Обновление $version - CFORMA" }
     Invoke-Control $offer.Handle 'Скачать и обновить'
     Write-Output "Public startup notification and the v0.8.3 download/install button invoked for $Tag."
 } else {
