@@ -127,7 +127,7 @@ if ($Mode -eq 'draft') {
     $badge = Wait-For 'the automatic in-app update notification' { Get-Button $oldWindow.Handle "Обновить · $version" }
     Write-Output "The stock v0.7.3 app offered version $version on startup"
     $badge.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-    $dialog = Wait-For 'the update dialog' { Find-AppWindow $oldExe "Обновление $version" }
+    $dialog = Wait-For 'the update dialog' { Find-AppWindow $oldExe "Обновление $version - Insight Downloader" }
     $confirm = Wait-For 'the download and update control' { Get-Button $dialog.Handle 'Скачать и обновить' }
     $confirm.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
 }

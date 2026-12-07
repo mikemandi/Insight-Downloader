@@ -75,7 +75,8 @@ jobs:
           gh release download v0.7.3 --repo $env:GITHUB_REPOSITORY --pattern InsightDownloaderSetup-v0.7.3.exe --dir $qa
           if ($LASTEXITCODE) { throw 'Could not fetch the v0.7.3 installer' }
           if ($env:CHECK_MODE -eq 'public') {
-            $release = Invoke-RestMethod "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases/latest"
+            $release = gh api "repos/$env:GITHUB_REPOSITORY/releases/latest" | ConvertFrom-Json
+            if ($LASTEXITCODE -or $release.draft -or $release.prerelease) { throw 'Could not verify the stable release' }
             if ($release.tag_name -cne $env:RELEASE_TAG) { throw "Public latest is $($release.tag_name)" }
           }
       - name: Stage the verified archive for the original updater
