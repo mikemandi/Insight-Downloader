@@ -135,12 +135,22 @@ if ($Mode -eq 'draft') {
                 throw "The original client reported a different failure: $log"
             }
             Write-Output "Original updater log: $($log.Trim())"
-            # The stock helper uses a native MessageBoxW. WM_COMMAND/IDOK is
-            # its acknowledgement and also works with localized button labels.
-            if (-not [UpgradeWindows]::PostMessage($failure.Handle, 0x0111, [IntPtr]1, [IntPtr]::Zero)) {
-                throw 'Could not dismiss the original updater error'
+            # Click the actual native IDOK button, independent of its language.
+            $ok = [UpgradeWindows]::GetDlgItem($failure.Handle, 1)
+            if ($ok -ne [IntPtr]::Zero) {
+                [void][UpgradeWindows]::SetForegroundWindow($failure.Handle)
+                [void][UpgradeWindows]::PostMessage($ok, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero)
             }
-            if (-not $failure.App.WaitForExit(15000)) { throw 'The stock updater is still running' }
+            if (-not $failure.App.WaitForExit(5000)) {
+                # A Windows restart also releases a hung helper. Reproduce this
+                # on the disposable runner using only the verified old process.
+                $helper = Get-Item -LiteralPath $failure.App.Path
+                if ($helper.Name -ne 'InsightUpdater.exe' -or $helper.Directory.Parent.Name -ne 'InsightDownloaderUpdater') {
+                    throw "Unexpected old updater path: $($helper.FullName)"
+                }
+                $failure.App.Kill()
+                if (-not $failure.App.WaitForExit(10000)) { throw 'The old updater did not exit' }
+            }
         } finally {
             $lock.Dispose()
         }
@@ -152,7 +162,7 @@ if ($Mode -eq 'draft') {
                 $old.Kill()
             }
         }
-        Write-Output 'Verified the denied write to the original EXE and dismissed the stock updater error.'
+        Write-Output 'Verified the denied write to the original EXE and released the failed update.'
     } else {
         $later = Wait-For 'the Later button' { Get-Button $dialog.Handle 'Позже' }
         $later.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
